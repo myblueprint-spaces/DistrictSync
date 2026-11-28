@@ -39,6 +39,13 @@ MACHINE_SETUP_REFUSED_FOLDER = (
     "The shared profile is switched on, but DistrictSync cannot use the folder C:\\ProgramData\\DistrictSync "
     "(reason: {reason}). Run DistrictSync.exe --diagnose and send the report to your support contact."
 )
+#: DSYNC-118 (lab T26): the setup refused a folder that was already there (a standard user can pre-create either one, or
+#: plant a junction). The folder is a fixed, well-known location, so it is named here (printed and shown, never logged).
+PRE_EXISTING_FOLDER = (
+    "The machine setup stopped: the folder {folder} already exists and was not made by DistrictSync, so DistrictSync "
+    "will not use it. An administrator should check what is in it and who created it, remove it, then run "
+    "DistrictSync.exe --machine-setup again. Nothing after that step was changed."
+)
 #: Outcomes in which the elevated step never ran, so nothing was changed.
 MACHINE_SETUP_NOT_RUN = frozenset({"declined", "launch_failed", "different_account", "unavailable"})
 PER_USER_COPY_REFUSED = (
@@ -106,6 +113,27 @@ def delivery_seed() -> tuple[bool, str, str]:
     return (bool(cfg.sftp_enabled), cfg.sftp_host or "", cfg.sftp_username or "")
 
 
+def _existing_folder(step: str) -> str | None:
+    """The folder a ``pre_existing`` refusal is about, or ``None`` for any other step (or when it cannot be resolved).
+
+    The step id says WHICH folder (the elevated child reports nothing else): the shared profile for ``pre_existing``,
+    the SYSTEM updater's state folder for ``pre_existing_updater``. Both resolve through their one resolver."""
+    from src.scheduler.provisioning import ProvisionStep
+
+    try:
+        if step == ProvisionStep.PRE_EXISTING.value:
+            from src.utils import paths
+
+            return str(paths.machine_data_dir())
+        if step == ProvisionStep.PRE_EXISTING_UPDATER.value:
+            from src.update.service import state_dir
+
+            return str(state_dir())
+    except Exception:  # noqa: BLE001 - an unresolvable folder falls back to the step line, never a crash
+        logger.warning("Could not resolve the folder for the machine setup's step %s.", step)
+    return None
+
+
 def run(update_mode: str) -> MachineSetupResult:
     """Provision the shared profile behind one UAC prompt, then hand this process over to it.
 
@@ -127,10 +155,14 @@ def run(update_mode: str) -> MachineSetupResult:
     lines: list[str] = []
     if outcome == "refused":
         step = attempt.step.value if attempt.step is not None else "unknown"
-        code = f", Windows permissions code {attempt.icacls_exit}" if attempt.icacls_exit is not None else ""
-        lines.append(
-            f"The machine setup stopped at step '{step}'{code}; see the log. Nothing after that step was changed."
-        )
+        folder = _existing_folder(step)
+        if folder is not None:
+            lines.append(PRE_EXISTING_FOLDER.format(folder=folder))
+        else:
+            code = f", Windows permissions code {attempt.icacls_exit}" if attempt.icacls_exit is not None else ""
+            lines.append(
+                f"The machine setup stopped at step '{step}'{code}; see the log. Nothing after that step was changed."
+            )
     elif outcome != "provisioned":
         lines.append(MACHINE_SETUP_COPY.get(outcome, MACHINE_SETUP_COPY["failed"]))
     handover = provision_session.complete_handover(persist=lambda: None, reenter=lambda: None)
