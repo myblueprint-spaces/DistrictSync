@@ -67,8 +67,8 @@ async def _press_async(control, label: str) -> None:  # noqa: ANN001 - untyped F
     await _handler(control, label)(None)
 
 
-def _body(page, *, outcomes, reexec=None):  # noqa: ANN001 - untyped Flet tree
-    """Build the window with a scripted sequence of grant outcomes."""
+def _body(page, *, outcomes, reexec=None, administrator=True):  # noqa: ANN001 - untyped Flet tree
+    """Build the window with a scripted sequence of grant outcomes (an administrator's window by default)."""
     calls: list[str] = []
     queue = list(outcomes)
 
@@ -81,7 +81,8 @@ def _body(page, *, outcomes, reexec=None):  # noqa: ANN001 - untyped Flet tree
         if reexec is not None:
             reexec()
 
-    return grant_window.build_grant_body(page, request=_request, reexec=_reexec), calls
+    body = grant_window.build_grant_body(page, request=_request, reexec=_reexec, administrator=administrator)
+    return body, calls
 
 
 # --------------------------------------------------------------------------- #
@@ -225,7 +226,7 @@ class TestWindow:
         def _boom() -> GrantOutcome:
             raise RuntimeError("something nobody predicted")
 
-        body = grant_window.build_grant_body(page, request=_boom, reexec=lambda: None)
+        body = grant_window.build_grant_body(page, request=_boom, reexec=lambda: None, administrator=True)
         _press(body, grant_access.ASK_PRIMARY_LABEL)
 
         assert grant_access.UNAVAILABLE_HEADLINE in _all_text(body)
@@ -275,6 +276,111 @@ class TestWindow:
         params = inspect.signature(grant_window.build_grant_body).parameters
         assert params["request"].default is inspect.Parameter.empty
         assert params["reexec"].default is inspect.Parameter.empty
+        # DSYNC-118: the caller says what it knows about the account; nothing defaults to a guess.
+        assert params["administrator"].default is inspect.Parameter.empty
+
+
+# --------------------------------------------------------------------------- #
+# DSYNC-118: a known non-administrator is never offered a prompt that cannot work #
+# --------------------------------------------------------------------------- #
+class TestAKnownNonAdministrator:
+    """Lab T20: a STANDARD user was shown the filled "Ask Windows for permission", which can never succeed for them
+    (Windows grants the account that asked, and only an administrator can approve for itself). Provably not an
+    administrator: plain words and no filled primary. An administrator, or an account that cannot be told: the button
+    (fail open: a wrong "you are not an administrator" would strand the one person who can fix it)."""
+
+    def test_a_known_non_administrator_gets_plain_copy_and_no_primary(self, page):
+        body, calls = _body(page, outcomes=[], administrator=False)
+        assert _filled(body) == []
+        text = _all_text(body)
+        assert grant_access.NOT_ADMIN_DETAIL in text
+        assert grant_access.ASK_PRIMARY_LABEL not in text
+        assert grant_access.CLOSE_LABEL in text  # the way out stays
+        assert calls == []
+
+    def test_the_copy_says_to_ask_an_administrator(self):
+        detail = grant_access.NOT_ADMIN_DETAIL
+        assert detail.startswith("Ask an administrator on this computer")
+        assert "give your account access" in detail
+        assert "DSYNC" not in detail.upper()
+
+    @pytest.mark.parametrize("administrator", [True, None], ids=["administrator", "cannot-tell"])
+    def test_an_administrator_or_an_unknown_account_keeps_the_one_primary(self, page, administrator):
+        body, _ = _body(page, outcomes=[], administrator=administrator)
+        assert [b.content for b in _filled(body)] == [grant_access.ASK_PRIMARY_LABEL]
+        assert grant_access.NOT_ADMIN_DETAIL not in _all_text(body)
+
+    def test_the_ask_copy_carries_no_primary_for_a_known_non_administrator(self):
+        assert grant_access.ask_copy(administrator=False).primary_label is None
+        assert grant_access.ask_copy(administrator=None).primary_label == grant_access.ASK_PRIMARY_LABEL
+        assert grant_access.ask_copy(administrator=True).primary_label == grant_access.ASK_PRIMARY_LABEL
+
+
+class TestTheAdministratorsGroupReading:
+    """The ONE reader (``windows.in_administrators_group``): the process token's own groups. A UAC-filtered
+    administrator still carries Administrators (as deny-only), so it reads as an administrator; a standard user's
+    token has no Administrators entry at all."""
+
+    def test_the_group_in_the_token_is_an_administrator(self, monkeypatch):
+        from src.scheduler import windows
+
+        monkeypatch.setattr(windows.sys, "platform", "win32")
+        monkeypatch.setattr(windows, "_token_group_sids", lambda: frozenset({"S-1-1-0", "S-1-5-32-544"}))
+        assert windows.in_administrators_group() is True
+
+    def test_no_group_in_the_token_is_provably_not_one(self, monkeypatch):
+        from src.scheduler import windows
+
+        monkeypatch.setattr(windows.sys, "platform", "win32")
+        monkeypatch.setattr(windows, "_token_group_sids", lambda: frozenset({"S-1-1-0", "S-1-5-32-545"}))
+        assert windows.in_administrators_group() is False
+
+    def test_a_failed_read_cannot_tell(self, monkeypatch):
+        from src.scheduler import windows
+
+        def _boom() -> frozenset[str]:
+            raise OSError("token")
+
+        monkeypatch.setattr(windows.sys, "platform", "win32")
+        monkeypatch.setattr(windows, "_token_group_sids", _boom)
+        assert windows.in_administrators_group() is None
+
+    def test_off_windows_it_cannot_tell(self, monkeypatch):
+        from src.scheduler import windows
+
+        monkeypatch.setattr(windows.sys, "platform", "linux")
+        monkeypatch.setattr(windows, "_token_group_sids", lambda: pytest.fail("read a token off Windows"))
+        assert windows.in_administrators_group() is None
+
+
+# --------------------------------------------------------------------------- #
+# DSYNC-118: the way out is always on screen                                  #
+# --------------------------------------------------------------------------- #
+def _scrolling(control) -> list:  # noqa: ANN001 - untyped Flet tree
+    return [c for c in _iter_controls(control) if isinstance(c, ft.Column) and c.scroll is not None]
+
+
+def _contains(root, target) -> bool:  # noqa: ANN001 - untyped Flet tree
+    return any(c is target for c in _iter_controls(root))
+
+
+class TestTheCloseLinkIsNeverClipped:
+    """Lab T20: on the refusal state the "Close DistrictSync" link sat at the bottom of the scrolling copy and was cut
+    off at the window's default size. It is now a footer OUTSIDE the scrolling region, which takes the rest."""
+
+    @pytest.mark.parametrize("outcome", [None, GrantOutcome.DIFFERENT_ACCOUNT], ids=["ask", "refusal"])
+    def test_close_is_outside_the_scrolling_copy(self, page, outcome):
+        body, _ = _body(page, outcomes=[outcome] if outcome else [])
+        if outcome is not None:
+            _press(body, grant_access.ASK_PRIMARY_LABEL)
+        (close,) = [
+            c for c in _iter_controls(body) if isinstance(c, ft.TextButton) and c.content == grant_access.CLOSE_LABEL
+        ]
+        (scroller,) = _scrolling(body)
+        assert scroller.expand, "the scrolling copy must take the space left, so the footer keeps its own"
+        assert not _contains(scroller, close)
+        if outcome is not None:
+            assert grant_access.DIFFERENT_ACCOUNT_HEADLINE in _all_text(scroller)
 
 
 # --------------------------------------------------------------------------- #

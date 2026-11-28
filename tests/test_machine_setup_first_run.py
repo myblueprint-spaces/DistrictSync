@@ -189,6 +189,17 @@ class TestTheWindow:
         _click(body, win.PRIMARY_LABEL)
         assert win.FAILED_HEADLINE in _text(body)
 
+    @pytest.mark.parametrize("results", [[], [DECLINED]], ids=["ask", "refusal"])
+    def test_close_is_a_footer_outside_the_scrolling_copy(self, results):
+        """DSYNC-118: the same frame as the grant window, so the way out is never scrolled or clipped away."""
+        body, _ = _body(results)
+        if results:
+            _click(body, win.PRIMARY_LABEL)
+        close = _button(body, win.CLOSE_LABEL)
+        (scroller,) = [c for c in _iter(body) if isinstance(c, ft.Column) and c.scroll is not None]
+        assert scroller.expand
+        assert not any(c is close for c in _iter(scroller))
+
     def test_the_request_and_reexec_seams_are_required(self):
         import inspect
 

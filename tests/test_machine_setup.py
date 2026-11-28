@@ -16,7 +16,7 @@ from src.main import cli
 from src.scheduler import elevated_apply, provision_session, provisioning
 from src.scheduler.provision_session import HandoverOutcome, ProvisionAttempt, ProvisionOutcome
 from src.scheduler.provisioning import ProvisionRefused, ProvisionStep
-from src.update import policy
+from src.update import policy, service
 
 
 class TestTheVocabulary:
@@ -269,6 +269,62 @@ class TestTheCommandLineEdges:
         out = capsys.readouterr().out
         assert "cannot use the folder" in out and reason.value in out
         assert "per Windows account" not in out
+
+    def _refused_at(self, monkeypatch, step: ProvisionStep) -> None:
+        monkeypatch.setattr(main_mod, "_is_windows", lambda: True)
+        monkeypatch.setattr("src.scheduler.task_com.runs_from_per_user_install", lambda exe: False)
+        monkeypatch.setattr(provision_session, "switch_state", lambda: False)
+        monkeypatch.setattr(
+            provision_session,
+            "request_machine_setup",
+            lambda **kw: ProvisionAttempt(outcome=ProvisionOutcome.REFUSED, step=step),
+        )
+        monkeypatch.setattr(
+            provision_session, "complete_handover", lambda *, persist, reenter: HandoverOutcome(handed_over=False)
+        )
+
+    @pytest.mark.parametrize(
+        ("step", "folder"),
+        [
+            (ProvisionStep.PRE_EXISTING, lambda: provisioning.paths.machine_data_dir()),
+            (ProvisionStep.PRE_EXISTING_UPDATER, lambda: service.state_dir()),
+        ],
+        ids=["the-shared-folder", "the-updater-folder"],
+    )
+    def test_a_folder_already_there_is_named_with_what_to_do(self, monkeypatch, capsys, step, folder):
+        """DSYNC-118 (lab T26): a standard user pre-created the folder (or a junction). The refusal names THAT folder,
+        says DistrictSync did not make it, and says what the administrator does next."""
+        self._refused_at(monkeypatch, step)
+        assert cli(["--machine-setup"]) == 1
+        out = " ".join(capsys.readouterr().out.split())
+        assert str(folder()) in out
+        assert "was not made by DistrictSync" in out
+        assert (
+            "An administrator should check what is in it and who created it, remove it, then run "
+            "DistrictSync.exe --machine-setup again." in out
+        )
+        assert "see the log" not in out
+
+    def test_the_two_folders_are_never_confused(self, monkeypatch, capsys):
+        self._refused_at(monkeypatch, ProvisionStep.PRE_EXISTING)
+        cli(["--machine-setup"])
+        assert str(service.state_dir()) not in capsys.readouterr().out
+        self._refused_at(monkeypatch, ProvisionStep.PRE_EXISTING_UPDATER)
+        cli(["--machine-setup"])
+        assert f"{provisioning.paths.machine_data_dir()} " not in capsys.readouterr().out
+
+    def test_positive_twin_another_step_keeps_the_step_line(self, monkeypatch, capsys):
+        self._refused_at(monkeypatch, ProvisionStep.CREATE)
+        assert cli(["--machine-setup"]) == 1
+        assert "stopped at step 'create'" in capsys.readouterr().out
+
+    def test_the_window_shows_the_same_copy(self, monkeypatch):
+        """The window renders ``run``'s lines: the same sentence, not a second one."""
+        from src.scheduler import machine_setup
+
+        self._refused_at(monkeypatch, ProvisionStep.PRE_EXISTING)
+        lines = machine_setup.run("notify").lines
+        assert lines[0] == machine_setup.PRE_EXISTING_FOLDER.format(folder=provisioning.paths.machine_data_dir())
 
     def test_updates_without_machine_setup_is_a_usage_error(self):
         assert cli(["--updates", "off"]) == 2

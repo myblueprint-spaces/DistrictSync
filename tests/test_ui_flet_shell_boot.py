@@ -928,3 +928,50 @@ class TestRestartingTheIdentityGate:
 
         assert not _shows_launch_page(page)
         assert _texts(_added_root(page)) == ["body"], "the app body was torn down by a failed restart"
+
+
+# --------------------------------------------------------------------------- #
+# DSYNC-118: a capped column never clips at 1024x768                           #
+# --------------------------------------------------------------------------- #
+class TestACappedColumnFitsANarrowWindow:
+    """Lab polish: at 1024x768 the Setup wizard's right edge was cut off ("Start over with a di…", and the long lines).
+
+    The reading column was a fixed ``width=960`` Container inside a centring ``Row``. A Row gives a non-flexible child
+    UNBOUNDED width, so the 960 never clamped to the viewport (measured on 0.85.3: 960 wide in a 664-wide window). The
+    cap is now a LOOSE flexible child: it takes ``min(cap, the space there is)``, still centred."""
+
+    @staticmethod
+    def _capped(row: ft.Control) -> ft.Container:
+        assert isinstance(row, ft.Row) and row.alignment == ft.MainAxisAlignment.CENTER
+        (cell,) = row.controls
+        assert isinstance(cell, ft.Container)
+        return cell
+
+    def test_the_reading_column_shrinks_to_the_window(self):
+        inner = ft.Text("x")
+        cell = self._capped(shell.reading_column(inner))
+        assert cell.content is inner
+        assert cell.width == shell.READING_WIDTH == 960
+        assert cell.expand is True and cell.expand_loose is True
+
+    def test_the_launch_page_column_shrinks_too(self):
+        frame = shell._gate_frame(ft.Text("x"))
+        (row,) = frame.content.controls
+        cell = self._capped(row)
+        assert cell.width == shell.GATE_WIDTH
+        assert cell.expand is True and cell.expand_loose is True
+
+    def test_the_app_body_mounts_screens_through_the_reading_column(self, page, isolated_user_profile, monkeypatch):
+        seen: list[ft.Control] = []
+        real = shell.reading_column
+
+        def spy(inner: ft.Control) -> ft.Control:
+            seen.append(inner)
+            return real(inner)
+
+        monkeypatch.setattr(shell, "reading_column", spy)
+        _write_config(
+            isolated_user_profile, setup_completed=True, input_dir="/in", output_dir="/out", sis_type="myedbc"
+        )
+        shell.main(page)
+        assert seen, "no screen was mounted through the reading column"

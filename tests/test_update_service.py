@@ -125,7 +125,8 @@ class TestTheStateFolder:
         monkeypatch.setattr(service, "state_dir_trusted", lambda path: False)
         with pytest.raises(provisioning.ProvisionRefused) as info:
             provisioning.ensure_updater_dir()
-        assert info.value.step is provisioning.ProvisionStep.PRE_EXISTING
+        # DSYNC-118: its own step id, so the refusal can name THIS folder (not the shared profile's).
+        assert info.value.step is provisioning.ProvisionStep.PRE_EXISTING_UPDATER
         monkeypatch.setattr(service, "state_dir_trusted", lambda path: True)
         provisioning.ensure_updater_dir()  # positive twin: an admin-made folder is accepted
 
