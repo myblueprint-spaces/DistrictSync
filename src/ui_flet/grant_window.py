@@ -32,9 +32,10 @@ from src.ui_flet import components, grant_access, relaunch, tokens
 
 # The window is sized for one card of copy — the same order of magnitude as the launcher's
 # own boot-error window, and never the shell's geometry (there is no AppConfig to read it
-# from in this state).
+# from in this state). DSYNC-118: tall enough for the longest refusal without scrolling; the
+# way out is a pinned footer (``components.pre_shell_frame``) either way.
 _WINDOW_WIDTH = 560
-_WINDOW_HEIGHT = 480
+_WINDOW_HEIGHT = 560
 
 
 def build_grant_body(
@@ -42,8 +43,14 @@ def build_grant_body(
     *,
     request: Callable[[], GrantOutcome],
     reexec: Callable[[], None],
+    administrator: bool | None,
 ) -> ft.Control:
     """Build the window body: the ask, and whatever the attempt turns it into.
+
+    ``administrator`` is :func:`src.scheduler.windows.in_administrators_group`'s answer, REQUIRED so the caller says
+    what it knows (DSYNC-118): ``False`` (provably not an administrator) shows the plain "ask an administrator" copy
+    with no filled primary, because the prompt can never succeed for that account; ``True`` and ``None`` (cannot
+    tell) show the ask, failing open.
 
     ``request`` performs the elevated round trip and returns a typed
     :class:`~src.scheduler.provision_session.GrantOutcome`; ``reexec`` re-launches the
@@ -101,7 +108,8 @@ def build_grant_body(
         )
 
     try:
-        host.content = _frame(_ask_card(_attempt), _close)
+        opening = _not_admin_card() if administrator is False else _ask_card(_attempt)
+        host.content = _frame(opening, _close)
         return host
     except Exception as exc:  # noqa: BLE001 - the never-crash floor (design system)
         return components.ErrorCard(
@@ -131,21 +139,26 @@ def _ask_card(on_attempt: Callable[[object | None], None]) -> ft.Control:
     )
 
 
-def _frame(body: ft.Control, on_close: Callable[[object | None], None]) -> ft.Control:
-    """One card of copy on the content wash, with the text-tier way out beneath it."""
-    return ft.Container(
-        bgcolor=tokens.color_content_wash,
-        padding=ft.Padding(left=tokens.space_xl, top=tokens.space_xl, right=tokens.space_xl, bottom=tokens.space_xl),
-        expand=True,
-        content=ft.Column(
-            spacing=tokens.space_lg,
-            scroll=ft.ScrollMode.AUTO,
+def _not_admin_card() -> ft.Control:
+    """The opening state for an account PROVABLY not an administrator: the cause and who can help, and NO filled
+    primary (the prompt cannot succeed for it). The way out is the frame's footer."""
+    copy = grant_access.ask_copy(administrator=False)
+    return components.card(
+        ft.Column(
+            spacing=tokens.space_md,
             controls=[
-                components.page_header(grant_access.WINDOW_TITLE),
-                body,
-                components.text_button(grant_access.CLOSE_LABEL, on_close),
+                ft.Text(copy.headline, size=tokens.type_section, weight=ft.FontWeight.W_700, color=tokens.color_text),
+                ft.Text(copy.detail, size=tokens.type_body, color=tokens.color_text),
+                ft.Text(grant_access.ASK_REASSURANCE, size=tokens.type_caption, color=tokens.color_muted),
             ],
-        ),
+        )
+    )
+
+
+def _frame(body: ft.Control, on_close: Callable[[object | None], None]) -> ft.Control:
+    """One card of copy on the content wash; the text-tier way out is a pinned footer (never clipped, DSYNC-118)."""
+    return components.pre_shell_frame(
+        grant_access.WINDOW_TITLE, body, components.text_button(grant_access.CLOSE_LABEL, on_close)
     )
 
 
@@ -163,7 +176,16 @@ def show_grant_window() -> bool:  # pragma: no cover - ft.run glue
             page.window.height = _WINDOW_HEIGHT
             page.bgcolor = tokens.color_content_wash
             # DSYNC-114: the shared relaunch closes this window, then starts a correctly quoted fresh copy.
-            page.add(build_grant_body(page, request=request_access, reexec=relaunch.relaunch_seam(page)))
+            from src.scheduler.windows import in_administrators_group
+
+            page.add(
+                build_grant_body(
+                    page,
+                    request=request_access,
+                    reexec=relaunch.relaunch_seam(page),
+                    administrator=in_administrators_group(),
+                )
+            )
 
         ft.run(_page)
         return True

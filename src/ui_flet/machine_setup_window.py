@@ -123,17 +123,8 @@ def _ask_card(on_attempt: Callable[[object | None], None], on_choose: Callable[[
 
 
 def _frame(body: ft.Control, on_close: Callable[[object | None], None]) -> ft.Control:
-    """One card on the content wash, with the text-tier way out beneath it."""
-    return ft.Container(
-        bgcolor=tokens.color_content_wash,
-        padding=ft.Padding(left=tokens.space_xl, top=tokens.space_xl, right=tokens.space_xl, bottom=tokens.space_xl),
-        expand=True,
-        content=ft.Column(
-            spacing=tokens.space_lg,
-            scroll=ft.ScrollMode.AUTO,
-            controls=[components.page_header(WINDOW_TITLE), body, components.text_button(CLOSE_LABEL, on_close)],
-        ),
-    )
+    """One card on the content wash; the text-tier way out is a pinned footer (never clipped, DSYNC-118)."""
+    return components.pre_shell_frame(WINDOW_TITLE, body, components.text_button(CLOSE_LABEL, on_close))
 
 
 def show_machine_setup_window() -> bool:  # pragma: no cover - ft.run glue
