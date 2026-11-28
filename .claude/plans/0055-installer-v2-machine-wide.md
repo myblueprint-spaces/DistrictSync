@@ -259,6 +259,28 @@ The one-file exe keeps shipping. From the first MSI release it shows one Home ba
   - At the grant window's default size, the "Close DistrictSync" link after a refusal is clipped at the bottom.
   - `--machine-setup` refusing at `pre_existing` says only "see the log". It should name the folder that already exists and was not made by DistrictSync, and say what the administrator does next: inspect it, then remove it.
 
+### Lab results, round 2 (2026-11-28, DSYNC-92)
+
+**Builds.** Rehearsals 46154032752 (main 79aef8c, app 0.0.59) and 46187894418 (main 3576cb6, app 0.0.60). Together they carry DSYNC-109 through DSYNC-117. Same lab, same synthetic data. There is no stand-in `config.json` and no `mappings\` workaround in any row.
+
+| Row | Result | Evidence and notes |
+|---|---|---|
+| T1 (relaunch) | PASS | "Set up this computer" sets HKLM `MachineScope=1`, the old window closes, and a fresh process opens the identity page (DSYNC-114). Not yet run: the Convert and signed-in Schedule parts. |
+| T2 | PASS | `--configure` with an unknown district exits 1, and with a missing input folder exits 1. A valid call saves and exits 0. The schedule refusal copy names `--configure` (DSYNC-109). |
+| T3 | PASS | A local account without the batch right: register exits 4 with the prerequisite line and the plain "won't run yet / how to grant" warning, and the task is kept (DSYNC-111). The nightly does not run (267011). After the grant, the nightly gives result 0 with 5 CSVs plus the zip, and `mappings\` is never created (DSYNC-110). No log names the account. |
+| T4 | PASS | Domain stored-password account: the nightly gives result 0. `--schedule-remove` removes its RX (root) and M (`runs\`) entries (DSYNC-115). |
+| T5 | PASS | gMSA: the account's test run passes and the nightly gives result 0. Remove revokes its grants, and `GrantedPrincipalSids` ends empty. |
+| T6 | PASS (VMware Tools session) | As round 1, now with `--configure` (rerun as part of T2/T3 on Desktop; Core unchanged). WinRM/SSH not covered. |
+| T7 (local password principal) | PASS | The one-file exe's nightly as `svc_local` ran (result 0). Then MSI install, `--machine-setup`, the `--migrate` report (exit 1, names the move), and `--migrate --apply` (exit 0). The task keeps the same time, account and arguments; only the program changes to `…\current\DistrictSync.exe`. The moved nightly gives result 0, and the one-file exe is left in place. `--migrate` afterwards says "already runs this copy". `--schedule-remove` revokes the account's grants and empties the record. Observation: with no password supplied and a hidden console, `--apply` waits at the password prompt (same as `--schedule-register`). |
+| T8 (per-user Setup.exe, signed-in principal) | PASS; found **DSYNC-118** | The per-user nightly was moved to the installed copy, and the per-user install was removed by its own uninstaller: its folder and Apps & features entry are gone. Only the MSI's entry is visible; Windows Installer's own key is `SystemComponent=1`. DSYNC-118: the report also claims a one-file copy "was left where it is", which is wrong for this case. |
+| T7 (gMSA, domain password, window), T7b, T7c | To run | Window move and service-account keyring/SFTP: the lab has no SFTP target yet (Docker SFTP per the runbook). T7c needs a kill harness. |
+| T20 | PASS (round 1) | Unchanged. |
+| T23 | PASS | Second admin (filtered token): the grant window, then consent. The grant now covers the root AND `runs\` (DSYNC-117). The relaunch opens the app, the admin's tagged `runs\etl_tool-interactive-<tag>.log` exists, and there is no traceback. |
+| T24, T25 (repair half), T26, T9, T17, T18, T21 (MSI half) | As round 1 | |
+| T10–T16, T21 (package half), T25 (after apply), T26 (apply half) | Blocked on the update feed (plan 0054 S6b/S8) | |
+| T19 | Not run locally | The Intune half needs a tenant. Group Policy software install could be run on the lab domain. |
+| T22 | To run on the release ticket | SmartScreen on a fresh download. |
+
 ## Affected files
 
 | Path | Change |
