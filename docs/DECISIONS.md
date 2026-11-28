@@ -3,6 +3,16 @@
 **Convention (adopted 2026-09-23):** every new entry carries a line `Supersedes: <date — title of the replaced entry>` (or `Supersedes: nothing`) directly under its heading, so a replaced decision is found by search rather than by reading prose.
 
 
+## 2026-11-28 (lab polish) - DSYNC-118: the old program's kind is read before any change; the updater folder gets its own step id; account membership is read from the token
+
+Supersedes: nothing
+
+**Decided.** (1) `--migrate --apply` classifies the old program ONCE, right after reading the task (`migration_apply.classify_old_copy`: this account's per-user copy / another account's / anywhere else), and the Found line, the Way back, the M3 refusal and step 5's Left line all use that one answer. (2) `ensure_updater_dir` refuses with a new step id, `pre_existing_updater`, so `--machine-setup` (and the window, which shows the same lines) can name `C:\ProgramData\DistrictSync-Updater` apart from `C:\ProgramData\DistrictSync`; the folder is resolved through its one resolver and printed, never logged (the log keeps the step id). (3) The grant window hides its prompt only for an account PROVABLY not in local Administrators, read by a new `windows.in_administrators_group()` from the process token's groups (present deny-only under a UAC-filtered token); `None` (cannot tell) keeps the button. (4) A capped column is a LOOSE flexible Row child (`shell.centred_cap`), and the pre-shell windows pin their way out below the scroll (`components.pre_shell_frame`).
+
+**Why.** (1) Lab T7: the per-user uninstaller deletes the `Update.exe` that marks a per-user install, so the kind read after step 5 said "another folder" for the copy just removed. (2) The elevated child reports a bounded step and nothing else, and both folders refused as `pre_existing`; a second step id keeps the result bounded and says which one. (3) The existing `is_elevated()` (IsUserAnAdmin) is `False` for a filtered administrator, the very account the grant window serves, so it could not be reused; membership needs the token's groups. (4) Measured on Flet 0.85.3: a `width=960` Container in a Row is 960 wide in a 664-wide window (a Row gives a non-flexible child unbounded width); with `expand` + `expand_loose` it is 664. The DESIGN_SYSTEM claim that the cap "clamps to the viewport" was wrong.
+
+**Consequences.** `ProvisionStep` gains a member, with copy in `setup_errors` (no-retry, no path). The standard-user copy deliberately does not say "ask an administrator to open DistrictSync once": that grants the administrator's own account, never this one (the window's own DIFFERENT_ACCOUNT copy says so). A known non-administrator's grant window has no filled primary, by request. No Product-Integration-Validation rule applies (no column or row-set change).
+
 ## 2026-11-28 (later) - DSYNC-116 review: the move grants the account first, parses the task as Windows does, and never claims an unsettled result
 
 Supersedes: nothing (amends the entry below)

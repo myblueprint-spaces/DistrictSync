@@ -141,8 +141,12 @@ its gradient).
 `GATE_WIDTH` column on both axes (`shell._gate_frame`, 2026-08-04 — no rail, so nothing to anchor
 to), and since 2026-08-05 the app body's ~960px reading cap centres horizontally in the content
 area too (owner decision, superseding 0032 Tier-1 #5's left-anchor: on a maximised window the
-column hugged the rail and left a huge dead right margin). On a narrow window the cap clamps to
-the viewport and centring is a no-op, so small windows render exactly as before. The launch page's
+column hugged the rail and left a huge dead right margin). On a narrow window the cap shrinks to
+the viewport and centring is a no-op: the capped cell is a LOOSE flexible Row child
+(`shell.centred_cap`, `expand` + `expand_loose`), because a plain `width=` in a Row is never
+clamped (DSYNC-118: the Setup wizard's right edge was cut off at 1024x768). Pre-shell windows
+(grant, machine setup) use `components.pre_shell_frame`: the copy scrolls and the way out is a
+pinned footer, never clipped. The launch page's
 cards additionally STRETCH to their column width — one form, centred, with the field and the
 single filled primary running its full width. Two Flet 0.85.3 facts make all of this work and are
 recorded in `docs/FLET_1.0_CONVENTIONS.md`: a scrollable `Column` honours `alignment` (main axis)

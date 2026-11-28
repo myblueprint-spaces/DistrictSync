@@ -394,23 +394,10 @@ def build_app_body(
 
     def render_by_id(dest_id: str) -> None:
         inner = screens[dest_id]()
-        # Scrollable content so tall screens never clip; the reading column is capped at ~960px
-        # and CENTRED in the content area (owner decision 2026-08-05, superseding 0032 Tier-1
-        # #5's left-anchor: on a maximised window the column hugged the rail with a huge dead
-        # right margin). Centring comes from a ROW, not the column's `horizontal_alignment` —
-        # on Flet 0.85.3 a scrollable Column silently ignores its cross-axis alignment (the
-        # `_gate_frame` trap, recorded in docs/FLET_1.0_CONVENTIONS.md). A fixed width still
-        # clamps DOWN to the viewport on a narrow window (Flutter enforces the parent
-        # constraint), where centring a full-width child is a no-op — so narrow windows are
-        # byte-identical to before. A screen that scrolls a wide region horizontally (Run
-        # History's table) does so INSIDE this cap.
+        # Scrollable content so tall screens never clip; the reading column is capped and
+        # CENTRED in the content area (owner decision 2026-08-05) — see `reading_column`.
         content_host.content = ft.Column(
-            controls=[
-                ft.Row(
-                    alignment=ft.MainAxisAlignment.CENTER,
-                    controls=[ft.Container(content=inner, width=960)],
-                )
-            ],
+            controls=[reading_column(inner)],
             scroll=ft.ScrollMode.AUTO,
             expand=True,
         )
@@ -515,6 +502,33 @@ def build_app_body(
     return body
 
 
+# The app body's reading cap: a screen's column is at most this wide, centred (2026-08-05).
+READING_WIDTH = 960
+
+
+def centred_cap(content: ft.Control, width: int) -> ft.Row:
+    """``content`` in a column at most ``width`` wide, CENTRED, and never wider than the space there is.
+
+    Centring comes from a ROW, not a column's ``horizontal_alignment``: on Flet 0.85.3 a scrollable Column silently
+    ignores its cross-axis alignment (``docs/FLET_1.0_CONVENTIONS.md``). And the capped cell is a LOOSE flexible child
+    (``expand`` + ``expand_loose``), NOT a plain ``width=``: a Row gives a non-flexible child UNBOUNDED width, so a
+    plain fixed width never clamped to the window (measured on 0.85.3: a 960-wide cell in a 664-wide window). That
+    clipped the Setup wizard's right edge at 1024x768 (DSYNC-118). A loose flexible child takes
+    ``min(width, the space there is)``.
+    """
+    return ft.Row(
+        alignment=ft.MainAxisAlignment.CENTER,
+        controls=[ft.Container(content=content, width=width, expand=True, expand_loose=True)],
+    )
+
+
+def reading_column(inner: ft.Control) -> ft.Row:
+    """A screen behind the rail, in the app body's centred reading column (owner decision 2026-08-05, superseding
+    0032 Tier-1 #5's left-anchor: on a maximised window the column hugged the rail with a huge dead right margin). A
+    screen that scrolls a wide region horizontally (Run History's table) does so INSIDE this cap."""
+    return centred_cap(inner, READING_WIDTH)
+
+
 # The launch form's width. Much narrower than a screen's ~960px reading cap: this is one
 # short form, and a form measured in feet is harder to read, not more generous. It is also
 # what the page's cards STRETCH to (``screens/identity.py``), so both cards match.
@@ -541,16 +555,8 @@ def _gate_frame(view: ft.Control) -> ft.Control:
         padding=pad_sym(36, 28),
         bgcolor=tokens.color_content_wash,
         content=ft.Column(
-            controls=[
-                # The horizontal centring is done by a ROW, not by the column's
-                # `horizontal_alignment`: on Flet 0.85.3 a scrollable Column honours
-                # `alignment` (main axis) but NOT `horizontal_alignment` (cross axis), so the
-                # cross-axis centring has to come from a control whose MAIN axis is horizontal.
-                ft.Row(
-                    alignment=ft.MainAxisAlignment.CENTER,
-                    controls=[ft.Container(content=view, width=GATE_WIDTH)],
-                )
-            ],
+            # The horizontal centring (and the clamp to a narrow window) is `centred_cap`'s.
+            controls=[centred_cap(view, GATE_WIDTH)],
             alignment=ft.MainAxisAlignment.CENTER,
             scroll=ft.ScrollMode.AUTO,
             expand=True,
