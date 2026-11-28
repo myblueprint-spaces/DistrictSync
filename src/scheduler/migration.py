@@ -25,9 +25,10 @@ MOVE_ADVICE = (
     "copy as the nightly's account, schedules the nightly again with the same time, account and settings, and "
     "registers the old one again if that fails."
 )
-#: The old program, by KIND: its path can name a person (review G3).
+#: The old program, by KIND: its path can name a person (review G3). No parentheses: the words are themselves set in
+#: parentheses and between commas in ``--migrate --apply``'s lines (DSYNC-118).
 OTHER_COPY_PER_USER = "a copy installed for one Windows account"
-OTHER_COPY_ELSEWHERE = "a copy in another folder (for example the one-file DistrictSync.exe)"
+OTHER_COPY_ELSEWHERE = "a copy in another folder, such as the one-file DistrictSync.exe"
 
 
 @dataclass(frozen=True)
