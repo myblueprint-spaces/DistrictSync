@@ -10,6 +10,17 @@ on:
   # verified, never dormant - "guarded steps that have never run are not
   # known-good; flip-a-secret day would really be debug-never-run-steps day".
   workflow_dispatch:
+    inputs:
+      # rehearsal (the default): exactly the dispatch rehearsal as before. release-shape: installer-msi takes the
+      # tag's steps at the throwaway 0.0.<run> version, and publish-dry assembles the would-be release as an
+      # artifact (never a Release) - the proof of the tag path before a real tag (plan 0055 R1, DSYNC-103).
+      msi_path:
+        description: "MSI path: rehearsal (N, N+1, upgrade) or release-shape (the tag's steps, plus publish-dry)"
+        type: choice
+        options:
+          - rehearsal
+          - release-shape
+        default: rehearsal
 
 jobs:
   # -----------------------------------------------------------------------
@@ -445,15 +456,16 @@ jobs:
           if-no-files-found: error
 
   # Plan 0055 slice B1 (DSYNC-93): the MACHINE-WIDE installer, Velopack's per-machine MSI. Same signing identity as
-  # installer-windows. ONE job, two paths, chosen by the two "MSI version" steps below and nothing else:
-  #   * a manual dispatch is the REHEARSAL (unchanged since B1): packs the folder twice (N and N+1), and proves on the
+  # installer-windows. ONE job, two paths, chosen by the job's MSI_PATH (tested by the steps that differ):
+  #   * a manual dispatch (msi_path rehearsal, the default) is the REHEARSAL (unchanged since B1): packs the folder twice (N and N+1), and proves on the
   #     runner (an administrator) that MSI N installs to Program Files with an ACL non-administrators cannot write,
   #     the CLI and window smokes pass on that copy, MSI N+1 upgrades it in place, and uninstall removes the program
   #     but never a profile or a task. Its artifact is never attached to a Release.
   #   * a `v*` tag is the RELEASE (plan 0055 R1, DSYNC-103): packs ONE MSI at the tag's version through the same
   #     pack, sign and verify steps, installs it with /qn, runs the same install checks and smokes, checks the
   #     app, package and MSI versions agree (`check-installed --msi`), uninstalls, and hands the signed MSI to
-  #     `publish-release`, which attaches it as `DistrictSync.msi`.
+  #     `publish-release`, which attaches it as `DistrictSync.msi`. A dispatch with msi_path release-shape takes
+  #     these same steps at the throwaway 0.0.<run> version and hands the MSI to `publish-dry` instead.
   installer-msi:
     needs: installer-build
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
@@ -466,6 +478,9 @@ jobs:
     env:
       PACK_ID: myBlueprint.DistrictSync
       INSTALL_ROOT: C:\Program Files\myBlueprint.DistrictSync
+      # The ONE choice of path; every step that differs tests this. A tag push is `release`; a dispatch is
+      # `rehearsal` unless msi_path is release-shape.
+      MSI_PATH: ${{ (github.event_name == 'push' || inputs.msi_path == 'release-shape') && 'release' || 'rehearsal' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -510,18 +525,20 @@ jobs:
       # can match the app's stamp: N+1 IS the stamped version (checked after the upgrade), N is one patch below it
       # (DSYNC-113). `msi-versions` refuses a tag ref, so the release path never calls it.
       - name: MSI versions - rehearsal (N and N+1)
-        if: github.event_name == 'workflow_dispatch'
+        if: env.MSI_PATH == 'rehearsal'
         shell: pwsh
         run: |
           $n, $n1 = (python scripts/release_version.py msi-versions) -split ' '
           if ($LASTEXITCODE -ne 0 -or -not $n1) { Write-Error "no MSI versions to pack"; exit 1 }
           "MSI_PACKS=$n msi-n $n1 msi-n1" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
-      # Release: ONE MSI at the version installer-build stamped (the tag's; ProductVersion X.Y.Z.0).
+      # Release: ONE MSI at the version installer-build stamped (the tag's, ProductVersion X.Y.Z.0; on a release-shape
+      # dispatch the throwaway 0.0.<run>). A dispatch from a tag would sign a throwaway MSI with a real release number.
       - name: MSI version - release (the tag's)
-        if: github.event_name == 'push'
+        if: env.MSI_PATH == 'release'
         shell: pwsh
         run: |
+          if ($env:GITHUB_EVENT_NAME -ne 'push' -and $env:GITHUB_REF_TYPE -eq 'tag') { Write-Error "a release-shape dispatch runs from a branch, not a tag; dispatch Release from main"; exit 1 }
           $version = python scripts/release_version.py version
           if ($LASTEXITCODE -ne 0 -or -not $version) { Write-Error "no MSI version to pack"; exit 1 }
           "MSI_PACKS=$version msi-release" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
@@ -653,7 +670,7 @@ jobs:
         run: python scripts/ci_flet_pack_smoke.py "$INSTALL_ROOT" DistrictSync --artifact installed --require-close
 
       - name: Upgrade over the installed copy with MSI N+1 (rehearsal only)
-        if: github.event_name == 'workflow_dispatch'
+        if: env.MSI_PATH == 'rehearsal'
         shell: pwsh
         run: |
           $p = Start-Process msiexec.exe -ArgumentList "/i `"$PWD\msi-n1.msi`" /qn /l*v `"$PWD\msi-install-n1.log`"" -Wait -PassThru
@@ -693,7 +710,7 @@ jobs:
       # Rehearsal: the MSIs and their install logs, kept 1 day for the owner and for the lab (L1). Never attached to a
       # Release (publish-release downloads only the release artifact below, and runs on a tag only).
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && github.event_name == 'workflow_dispatch'
+        if: always() && env.MSI_PATH == 'rehearsal'
         with:
           name: DistrictSync-windows-msi-rehearsal
           path: |
@@ -704,9 +721,10 @@ jobs:
           if-no-files-found: warn
 
       # Release: the ONE signed MSI that was installed and checked above, kept 1 day; `publish-release` attaches it as
-      # `DistrictSync.msi`. Only reached when every step above passed, so a release never carries an unproven MSI.
+      # `DistrictSync.msi` (publish-dry, on a release-shape dispatch, assembles it instead). Only reached when every step
+      # above passed, so a release never carries an unproven MSI.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'push'
+        if: env.MSI_PATH == 'release'
         with:
           name: DistrictSync-windows-msi-signed
           path: msi-release.msi
@@ -714,108 +732,34 @@ jobs:
           if-no-files-found: error
 
   # -----------------------------------------------------------------------
-  # Publish release — attach the Flet-default exe (1/OS) + SHA-256 checksums.
-  # The download `name:` values MUST byte-match flet-pack.yml's upload names
-  # (DistrictSync-<matrix.os>): windows-latest / ubuntu-22.04 / macos-latest.
-  # Plus the per-user Setup, the machine-wide MSI (plan 0055 R1, DSYNC-103) and
-  # the Group Policy templates zipped from this commit's deploy/group-policy/.
+  # Publish release — attach the Flet-default exe (1/OS), the per-user Setup,
+  # the machine-wide MSI (plan 0055 R1, DSYNC-103), the Group Policy templates
+  # zipped from this commit's deploy/group-policy/, and SHA-256 checksums.
+  # The assets and the notes are assembled by ONE local action,
+  # .github/actions/release-assets, which publish-dry runs too.
   # -----------------------------------------------------------------------
 
   publish-release:
     needs: [build-flet, sign-windows, installer-windows, installer-msi]
-    # Tag-only: a workflow_dispatch rehearses build+sign and stops here.
-    if: startsWith(github.ref, 'refs/tags/v')
+    # A pushed v* tag only: a workflow_dispatch (even one run from a tag) rehearses and stops before here.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      # Only for deploy/group-policy/ (the templates zip); no credentials are kept on disk.
+      # For the local action and deploy/group-policy/; no credentials are kept on disk.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: DistrictSync-windows-signed
-          path: artifacts/windows
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: DistrictSync-ubuntu-22.04
-          path: artifacts/linux
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: DistrictSync-macos-latest
-          path: artifacts/macos
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: DistrictSync-windows-installer-signed
-          path: artifacts/installer
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: DistrictSync-windows-msi-signed
-          path: artifacts/msi
 
-      # macOS publishes TWO assets (plan 0045): the .dmg is the district-facing
-      # download — a disk image whose .app survives with its executable bit intact —
-      # and the bare binary stays for a headless Mac running the CLI, on the same
-      # `chmod +x` footing as Linux. The bare binary is NOT the double-click artifact:
-      # extension-less and non-executable after a browser download, Finder can only
-      # open it in a text editor, which is the bug this replaced.
-      - name: Rename and mark executables
-        run: |
-          mv artifacts/windows/DistrictSync.exe          artifacts/DistrictSync-windows.exe
-          mv artifacts/linux/DistrictSync                artifacts/DistrictSync-linux
-          mv artifacts/macos/DistrictSync-macos.dmg      artifacts/DistrictSync-macos.dmg
-          mv artifacts/macos/DistrictSync                artifacts/DistrictSync-macos
-          mv artifacts/installer/myBlueprint.DistrictSync-win-Setup.exe artifacts/DistrictSync-Setup.exe
-          mv artifacts/msi/msi-release.msi               artifacts/DistrictSync.msi
-          chmod +x artifacts/DistrictSync-linux artifacts/DistrictSync-macos
-
-      # The layout an administrator copies into PolicyDefinitions (or the Central Store): the .admx at the top, the
-      # .adml in its language folder. Exactly those two files, checked after zipping.
-      - name: Zip the Group Policy templates
-        run: |
-          set -euo pipefail
-          (cd deploy/group-policy && zip -X ../../artifacts/DistrictSync-GroupPolicy.zip DistrictSync.admx en-US/DistrictSync.adml)
-          members=$(unzip -Z1 artifacts/DistrictSync-GroupPolicy.zip | LC_ALL=C sort | tr '\n' ' ')
-          echo "DistrictSync-GroupPolicy.zip: $members"
-          if [ "$members" != "DistrictSync.admx en-US/DistrictSync.adml " ]; then
-            echo "::error::the Group Policy zip holds '$members', want DistrictSync.admx and en-US/DistrictSync.adml"
-            exit 1
-          fi
-
-      # Integrity anchor (RC9): SHA-256 of every released binary, attached to the
-      # Release so a downloader can verify. Interim until code-signing (PLAT-4).
-      - name: Compute SHA-256 checksums
-        run: |
-          cd artifacts
-          sha256sum DistrictSync.msi DistrictSync-GroupPolicy.zip DistrictSync-Setup.exe DistrictSync-windows.exe \
-                    DistrictSync-linux DistrictSync-macos.dmg DistrictSync-macos > SHA256SUMS.txt
-          cat SHA256SUMS.txt
+      - name: Assemble the release assets and notes
+        uses: ./.github/actions/release-assets
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
           generate_release_notes: true
-          body: |
-            ## Downloads
-
-            | Platform | File | Notes |
-            |----------|------|-------|
-            | Windows (machine-wide installer, for IT) | `DistrictSync.msi` | Code-signed by **myBlueprint Corp.** For district servers: installs DistrictSync for every account on the computer in `C:\Program Files\myBlueprint.DistrictSync\` (administrator rights needed), so a service account or a managed service account can run the nightly sync; an administrator then sets the computer up once. Silent install: `msiexec /i DistrictSync.msi /qn`. **Automatic updates are not switched on yet:** to update, run the newer release's `DistrictSync.msi`. Read the [IT deployment guide](https://github.com/myblueprint-spaces/DistrictSync/blob/main/docs/partner/it-deployment.md) first. |
-            | Group Policy templates (for the MSI) | `DistrictSync-GroupPolicy.zip` | `DistrictSync.admx` and `en-US/DistrictSync.adml`: copy them into `C:\Windows\PolicyDefinitions` or your domain's Central Store to set the machine-wide install's update choice for the whole district. Update checks are not live yet, so today the policy changes nothing a computer does; it applies once a later release switches the update service on. See the IT deployment guide. |
-            | Windows (installer) | `DistrictSync-Setup.exe` | Code-signed by **myBlueprint Corp.** Installs DistrictSync for the current Windows user (no administrator rights needed) with a Start menu entry; uninstall from Windows **Settings › Apps**. **Automatic updates are not switched on yet:** to update, download the newer release's `DistrictSync-Setup.exe` and run it (it upgrades in place and keeps your settings). |
-            | Windows (single file) | `DistrictSync-windows.exe` | Code-signed by **myBlueprint Corp.** Double-click to open the app, or run with `--sis`/`--input`/`--output` args for CLI use |
-            | Linux   | `DistrictSync-linux`       | `chmod +x` before first run |
-            | macOS   | `DistrictSync-macos.dmg`   | Double-click, then drag **DistrictSync** into **Applications** |
-            | macOS (headless/CLI) | `DistrictSync-macos` | Command-line only — `chmod +x` before first run |
-
-            **First launch on macOS.** Because the macOS build is unsigned (see below), macOS will say it cannot check the app for malicious software. Open **System Settings › Privacy & Security**, scroll to the message about DistrictSync, and click **Open Anyway**. On macOS 15 and later that is the only route — the old Control-click → Open shortcut no longer works for unsigned apps.
-
-            **Signing.** The Windows installers and executable are code-signed by **myBlueprint Corp.** via Azure Trusted Signing, so Windows names the publisher instead of warning about an unknown one. SmartScreen builds download reputation separately, so a brand-new version can still show a warning for a while. The **macOS and Linux** builds are **not** signed — signing those needs an Apple Developer ID and notarization, which we do not have yet.
-
-            Verify any download against `SHA256SUMS.txt` (e.g. `sha256sum -c SHA256SUMS.txt`).
-
-            See the [SpacesEDU Help Centre article](https://help.spacesedu.com/en-ca/article/mx56qo) for setup basics.
+          body_path: release-notes.md
           files: |
             artifacts/DistrictSync.msi
             artifacts/DistrictSync-GroupPolicy.zip
@@ -825,3 +769,31 @@ jobs:
             artifacts/DistrictSync-macos.dmg
             artifacts/DistrictSync-macos
             artifacts/SHA256SUMS.txt
+
+  # -----------------------------------------------------------------------
+  # The dry run of publish-release (DSYNC-103): a release-shape dispatch only. The SAME local action assembles
+  # exactly what a tag would attach, and the would-be assets and notes are uploaded as a 1-day artifact. It
+  # creates no Release and cannot: read-only token, and no release action.
+  # -----------------------------------------------------------------------
+  publish-dry:
+    needs: [build-flet, sign-windows, installer-windows, installer-msi]
+    if: github.event_name == 'workflow_dispatch' && inputs.msi_path == 'release-shape'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Assemble the release assets and notes
+        uses: ./.github/actions/release-assets
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-dry-assets
+          path: |
+            artifacts/
+            release-notes.md
+          retention-days: 1
+          if-no-files-found: error
