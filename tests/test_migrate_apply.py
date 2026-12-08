@@ -616,6 +616,11 @@ def _per_user_layout(world, monkeypatch, *, profile: str) -> tuple[Path, Path]:
     mine = users / "admin" / "AppData" / "Local" / PACK_ID / "Update.exe"
     monkeypatch.setattr(task_com, "_user_profile_roots", lambda: [users / "admin"])
     monkeypatch.setattr(migration_apply, "_own_update_exe", lambda: mine if mine.is_file() else None)
+    # The child's per-user-install floor compares SIDs (DSYNC-119): the signed-in nightly's account IS this token's.
+    from src.scheduler import provisioning
+
+    monkeypatch.setattr(provisioning, "token_sid", lambda: "S-1-5-21-1-1-1-1001")
+    monkeypatch.setattr(provisioning, "account_sid", lambda user: "S-1-5-21-1-1-1-1001")
 
     def uninstall(exe: Path) -> int:
         """What the real ``Update.exe uninstall --silent`` does: the install folder, ``Update.exe`` with it, is gone."""
