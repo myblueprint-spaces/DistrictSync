@@ -41,6 +41,7 @@ from src.scheduler.elevation import ElevationOutcome, ElevationResult
 from src.scheduler.provision_session import GrantOutcome, ProvisionOutcome
 from src.scheduler.task_com import PrincipalKind
 from src.utils.dpapi import DpapiError
+from tests._detached_fake import Spawn
 
 _SECRET = "Hunter2-DSYNC119-not-a-real-password"
 _SRC = Path(__file__).resolve().parents[1] / "src"
@@ -85,53 +86,7 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> _Calls:
     return rec
 
 
-class _Spawn:
-    """A fake ``subprocess.Popen``: records every launch, answers ``answer`` on stdout, or times out."""
-
-    def __init__(self) -> None:
-        self.launches: list[dict[str, object]] = []
-        self.answer: bytes = b'{"ok": true, "message": ""}\n'
-        self.times_out = False
-        self.refuse_breakaway = False
-        self.launch_error: OSError | None = None
-        self.terminated = 0
-        self.killed = 0
-
-    def popen(self, argv, **kwargs):  # noqa: ANN001, ANN003, ANN201 - the Popen signature
-        spawn = self
-        flags = int(kwargs.get("creationflags", 0))
-        if spawn.launch_error is not None:
-            raise spawn.launch_error
-        if spawn.refuse_breakaway and flags & _CREATE_BREAKAWAY_FROM_JOB:
-            raise _AccessDenied("CreateProcess: access denied (the job forbids breakaway)")
-        record: dict[str, object] = {"argv": argv, "kwargs": kwargs, "input": None, "timeout": None}
-        spawn.launches.append(record)
-
-        class _Child:
-            returncode = 0
-            pid = 4242
-
-            def communicate(self, input=None, timeout=None):  # noqa: A002, ANN001, ANN201
-                record["input"] = input
-                record["timeout"] = timeout
-                if spawn.times_out:
-                    raise subprocess.TimeoutExpired(argv, timeout)
-                return spawn.answer, b""
-
-            def terminate(self) -> None:
-                spawn.terminated += 1
-
-            def kill(self) -> None:
-                spawn.killed += 1
-
-            def wait(self, timeout=None):  # noqa: ANN001, ANN201
-                return 0
-
-        return _Child()
-
-
-class _AccessDenied(OSError):
-    winerror = 5
+_Spawn = Spawn  # the shared fake (tests/_detached_fake.py)
 
 
 @pytest.fixture
@@ -343,14 +298,15 @@ class TestTheTimeoutLetsTheChildFinish:
         windows.run_elevated_op({"op": "grant_current_user"})
         assert [launch["timeout"] for launch in elevated.launches] == [123.0, windows._ELEV_TIMEOUT_S]
 
-    def test_a_timed_out_move_is_unconfirmed_never_not_run(self, calls, elevated):
+    def test_a_timed_out_move_is_still_running_never_not_run(self, calls, elevated):
+        """Review 2, M1: the direct child was left to finish, so the move is STILL RUNNING (never put-back advice)."""
         elevated.times_out = True
         answer = migration_apply._elevate({"op": "migrate_nightly"})
-        assert answer.kind is migration_apply.AnswerKind.UNCONFIRMED
+        assert answer.kind is migration_apply.AnswerKind.STILL_RUNNING
 
-    def test_a_timed_out_machine_setup_is_unconfirmed(self, monkeypatch, calls, elevated):
+    def test_a_timed_out_machine_setup_is_still_running(self, monkeypatch, calls, elevated):
         elevated.times_out = True
-        assert _machine_setup(monkeypatch).outcome is ProvisionOutcome.UNCONFIRMED
+        assert _machine_setup(monkeypatch).outcome is ProvisionOutcome.STILL_RUNNING
 
     def test_a_timed_out_delete_is_settled_by_the_read_back(self, monkeypatch, calls, elevated):
         elevated.times_out = True
@@ -833,16 +789,17 @@ def test_grant_mapping_is_identical_direct_and_via_uac(name, monkeypatch, calls,
     assert provision_session.request_access() is via_uac
 
 
-def test_timeout_maps_identically_direct_and_via_uac(monkeypatch, calls, spawn, tmp_path):
+def test_a_timeout_differs_by_path_on_purpose(monkeypatch, calls, spawn, tmp_path):
+    """The one deliberate difference (review 2, M1): the UAC child is terminated (UNCONFIRMED), the direct child was
+    left to finish (STILL_RUNNING: check again in a few minutes)."""
     monkeypatch.setattr("src.utils.paths.handshake_dir", lambda: tmp_path / "hs")
     monkeypatch.setattr(windows, "runs_ops_directly", lambda: False)
     _child_writes(monkeypatch, calls, None, outcome=ElevationResult.TIMEOUT)
-    via_uac = _machine_setup(monkeypatch)
-    assert via_uac.outcome is ProvisionOutcome.UNCONFIRMED
+    assert _machine_setup(monkeypatch).outcome is ProvisionOutcome.UNCONFIRMED
 
     monkeypatch.setattr(windows, "runs_ops_directly", lambda: True)
     spawn.times_out = True
-    assert _machine_setup(monkeypatch) == via_uac
+    assert _machine_setup(monkeypatch).outcome is ProvisionOutcome.STILL_RUNNING
 
 
 # --------------------------------------------------------------------------- #
@@ -948,16 +905,18 @@ class TestTheGranteeIsTheToken:
         assert "token_account()" in source  # positive twin: the token is read
 
     def test_the_child_floor_compares_against_the_token(self, monkeypatch, tmp_path):
-        """``_refuse_per_user_install``: the env claims the service account, the token says the admin -> refused."""
+        """``_refuse_per_user_install``: the env claims the service account, the token's SID is the admin's -> refused."""
         from src.scheduler import task_com
 
+        sids = {"corp\\svc": "S-1-5-21-1-2-3-1107", "corp\\admin": "S-1-5-21-1-2-3-500"}
         monkeypatch.setenv("USERDOMAIN", "CORP")
         monkeypatch.setenv("USERNAME", "svc")
-        monkeypatch.setattr(provisioning, "token_account", lambda: "CORP\\admin")
+        monkeypatch.setattr(provisioning, "account_sid", lambda name: sids[name.lower()])
+        monkeypatch.setattr(provisioning, "token_sid", lambda: sids["corp\\admin"])
         monkeypatch.setattr(task_com, "runs_from_per_user_install", lambda exe: True)
         with pytest.raises(ValueError, match="per-user installed copy"):
             elevated_apply._refuse_per_user_install(PrincipalKind.PASSWORD, "CORP\\svc", "C:/x/DistrictSync.exe")
-        monkeypatch.setattr(provisioning, "token_account", lambda: "CORP\\svc")
+        monkeypatch.setattr(provisioning, "token_sid", lambda: sids["corp\\svc"])
         elevated_apply._refuse_per_user_install(PrincipalKind.PASSWORD, "CORP\\svc", "C:/x/DistrictSync.exe")
 
     def test_an_unreadable_token_is_foreign_for_the_floor(self, monkeypatch):
@@ -966,7 +925,8 @@ class TestTheGranteeIsTheToken:
         def broken() -> str:
             raise provisioning.AccountLookupError(None)
 
-        monkeypatch.setattr(provisioning, "token_account", broken)
+        monkeypatch.setattr(provisioning, "token_sid", broken)
+        monkeypatch.setattr(provisioning, "account_sid", lambda name: "S-1-5-21-1-2-3-1107")
         monkeypatch.setattr(task_com, "runs_from_per_user_install", lambda exe: True)
         with pytest.raises(ValueError, match="per-user installed copy"):
             elevated_apply._refuse_per_user_install(PrincipalKind.PASSWORD, "CORP\\svc", "C:/x/DistrictSync.exe")

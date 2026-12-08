@@ -874,6 +874,41 @@ class TestTheReport:
         assert "02:00" in way_back and "--wake" in way_back and "--schedule-register" in way_back
 
 
+class TestAChangeStillRunning:
+    """DSYNC-119 review M1: a direct child that outran the wait, or another change holding the lock."""
+
+    def test_a_direct_timeout_says_check_again_never_put_back(self, world, monkeypatch):
+        _with_record()
+        monkeypatch.setattr(
+            migration_apply,
+            "_elevate",
+            lambda payload: migration_apply.ChildAnswer(migration_apply.AnswerKind.STILL_RUNNING),
+        )
+        monkeypatch.setattr(migration_apply, "_sleep", lambda s: pytest.fail("no waiting: the child is still running"))
+        result = _run()
+        text = _text(result)
+        assert result.code == 1
+        assert elevation.STILL_RUNNING_ADVICE in text
+        assert "--migrate" in text  # how to check
+        assert "Way back: " not in text and "put it back" not in text.lower() and "--apply again" not in text
+        assert migration_apply.NO_NIGHTLY_NOW not in text
+
+    def test_another_change_running_says_wait_never_put_back(self, world, monkeypatch):
+        _with_record()
+
+        def busy(payload):
+            # Even when the read-back would find no nightly (the other change is mid-move), the advice is to wait.
+            world["sched"].tasks.clear()
+            return migration_apply.ChildAnswer(migration_apply.AnswerKind.NOT_RUN, reason="busy")
+
+        monkeypatch.setattr(migration_apply, "_elevate", busy)
+        result = _run()
+        text = _text(result)
+        assert result.code == 1
+        assert elevation.OP_BUSY_ADVICE in text
+        assert "Way back: " not in text and migration_apply.NO_NIGHTLY_NOW not in text
+
+
 # --------------------------------------------------------------------------- #
 # The command line                                                            #
 # --------------------------------------------------------------------------- #

@@ -47,6 +47,15 @@ def _installed_layout(tmp_path: Path) -> Path:
     return exe
 
 
+_SIDS = {"pc\\admin": "S-1-5-21-9-9-9-500", _SERVICE.lower(): "S-1-5-21-9-9-9-1107"}
+
+
+def _token_is(monkeypatch: pytest.MonkeyPatch, account: str) -> None:
+    """The elevated child's token is ``account`` (the floor compares SIDs, DSYNC-119 review L3)."""
+    monkeypatch.setattr(provisioning, "account_sid", lambda name: _SIDS[name.lower()])
+    monkeypatch.setattr(provisioning, "token_sid", lambda: _SIDS[account.lower()])
+
+
 def _portable(tmp_path: Path) -> Path:
     exe = tmp_path / "DistrictSync" / "DistrictSync-windows.exe"
     exe.parent.mkdir(parents=True)
@@ -192,7 +201,7 @@ class TestThePrivilegedHalfRefusesToo:
         }
 
     def test_a_foreign_principal_against_a_per_user_copy_is_refused(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(provisioning, "token_account", lambda: "PC\\admin")
+        _token_is(monkeypatch, "PC\\admin")
         payload = self._payload(_installed_layout(tmp_path), kind=PrincipalKind.PASSWORD, user=_SERVICE, password="pw")
         with (
             patch.object(task_com, "register_task_definition") as reg,
@@ -202,12 +211,12 @@ class TestThePrivilegedHalfRefusesToo:
         reg.assert_not_called()
 
     def test_positive_twin_the_signed_in_account_and_the_single_file_exe_still_register(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(provisioning, "token_account", lambda: _SERVICE)
+        _token_is(monkeypatch, _SERVICE)
         own = self._payload(_installed_layout(tmp_path), kind=PrincipalKind.PASSWORD, user=_SERVICE, password="pw")
         with patch.object(task_com, "register_task_definition") as reg:
             elevated_apply._do_register(own)
         assert reg.call_count == 1
-        monkeypatch.setattr(provisioning, "token_account", lambda: "PC\\admin")
+        _token_is(monkeypatch, "PC\\admin")
         loose = self._payload(_portable(tmp_path), kind=PrincipalKind.PASSWORD, user=_SERVICE, password="pw")
         with patch.object(task_com, "register_task_definition") as reg:
             elevated_apply._do_register(loose)
@@ -263,7 +272,7 @@ class TestTheProfileRoots:
 
 class TestTheProvisionOpRefusesBeforeAnyChange:
     def test_a_foreign_principal_against_a_per_user_copy_never_reaches_apply_provision(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(provisioning, "token_account", lambda: r"PC\admin")
+        _token_is(monkeypatch, r"PC\admin")
         payload = {
             "op": "provision",
             "task_name": "DistrictSync_Daily",
