@@ -5,7 +5,8 @@ installer (`DistrictSync.msi`): what it installs, the one setup step an administ
 sync is scheduled, how updates are controlled, and how to remove it.
 
 > **Status.** This guide describes the machine-wide installer for the release that first ships it: `DistrictSync.msi`
-> and the Group Policy templates are attached to that release. Until then they are not on the releases page.
+> and the Group Policy templates (`DistrictSync-GroupPolicy.zip`) are attached to that release, each with its line in
+> the release's `SHA256SUMS.txt`. Until then they are not on the releases page.
 
 **Who uses this installer.** New districts. A district already running the single-file `DistrictSync-windows.exe`
 or the per-user `DistrictSync-Setup.exe` does not have to change anything; move only if you want to (see
@@ -30,6 +31,8 @@ account it runs as and for profile folders.
 ---
 
 ## Step 1 — Install
+
+Download `DistrictSync.msi` from the release and check it against the release's `SHA256SUMS.txt`.
 
 Interactive: run `DistrictSync.msi` and follow the prompts (Windows asks for administrator permission).
 
@@ -143,9 +146,10 @@ DistrictSync never grants user rights itself.
 The choice from Step 2 can be changed later in **Settings › New versions of DistrictSync** by an administrator
 running DistrictSync, or with `--machine-setup --updates <mode>`.
 
-**Group Policy wins over both.** The templates ship with the release that ships the installer (`DistrictSync.admx`
-and `en-US\DistrictSync.adml`; until then they are in the source repository under `deploy/group-policy/`);
-copy them to `C:\Windows\PolicyDefinitions` (or your domain's Central Store). The policy is
+**Group Policy wins over both.** The templates ship with the release that ships the installer as
+`DistrictSync-GroupPolicy.zip`, holding `DistrictSync.admx` and `en-US\DistrictSync.adml` (until then they are in the
+source repository under `deploy/group-policy/`); copy both, keeping the `en-US` folder, to
+`C:\Windows\PolicyDefinitions` (or your domain's Central Store). The policy is
 **Computer Configuration › Administrative Templates › DistrictSync › Automatic updates**:
 
 - **Enabled** with Off, Notify or On sets the mode, and DistrictSync cannot change it.
