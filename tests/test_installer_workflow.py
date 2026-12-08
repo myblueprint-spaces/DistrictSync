@@ -63,6 +63,18 @@ def _uploads(job: str) -> list[dict]:
     return [s for s in JOBS[job]["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact@")]
 
 
+def _evaluate(expr: str, ctx: dict[str, str]):
+    """Evaluate one of OUR workflow's expressions: GitHub's ``&&``/``||``/``!``/``==``/``!=`` act as Python's
+    and/or/not/==/!= on these strings, and ``startsWith`` is ``str.startswith``. Every name must be in ``ctx``."""
+    names = set(re.findall(r"\b[a-z_]+\.[a-z_]+\b", expr))
+    assert names == set(ctx), (names, set(ctx))
+    python = expr.replace("&&", " and ").replace("||", " or ").replace("!(", " not (").replace("startsWith(", "_sw(")
+    for name, value in ctx.items():
+        python = re.sub(rf"\b{re.escape(name)}\b", repr(value), python)
+    scope = {"_sw": lambda text, prefix: text.startswith(prefix), "__builtins__": {}}
+    return eval(python, scope)  # noqa: S307 - a literal from our own workflow, every name substituted above
+
+
 class TestWhenTheInstallerIsBuiltAndPublished:
     def test_both_installer_jobs_run_on_a_dispatch_and_on_a_version_tag_only(self):
         for job in ("installer-build", "installer-windows"):
@@ -242,10 +254,26 @@ class TestTheMachineWideMsiRehearsal:
 
     _JOB = "installer-msi"
 
-    def test_it_runs_on_a_dispatch_and_on_a_version_tag_like_the_other_installer_jobs(self):
-        assert (
-            JOBS[self._JOB]["if"] == "github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')"
+    def test_it_runs_on_a_dispatch_from_a_branch_and_on_a_version_tag_and_never_on_a_dispatch_from_a_tag(self):
+        """The refusal sits on the job, so a dispatch from a tag stops before any signing approval (review finding)."""
+        assert JOBS[self._JOB]["if"] == (
+            "(github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))"
+            " && !(github.event_name == 'workflow_dispatch' && github.ref_type == 'tag')"
         )
+        cases = {
+            ("push", "refs/tags/v3.30.0", "tag"): True,  # the release
+            ("workflow_dispatch", "refs/heads/main", "branch"): True,  # rehearsal or release-shape from main
+            ("workflow_dispatch", "refs/tags/v3.30.0", "tag"): False,  # refused: would sign a real release number
+            ("push", "refs/heads/main", "branch"): False,  # cannot happen (tag-only push trigger), still refused
+        }
+        for (event, ref, ref_type), want in cases.items():
+            ctx = {"github.event_name": event, "github.ref": ref, "github.ref_type": ref_type}
+            assert _evaluate(JOBS[self._JOB]["if"], ctx) is want, (event, ref)
+
+    def test_publish_dry_fails_closed_when_the_msi_job_is_refused(self):
+        # A skipped need skips the job (no `always()` in its condition), so a refused dispatch assembles nothing.
+        assert "installer-msi" in JOBS["publish-dry"]["needs"]
+        assert "always()" not in JOBS["publish-dry"]["if"]
 
     def test_the_rehearsal_packs_n_and_n1_from_msi_versions(self):
         step = _step(self._JOB, "MSI versions - rehearsal")
@@ -333,6 +361,7 @@ class TestTheMsiRelease:
             "Upgrade over the installed copy with MSI N+1 (rehearsal only)": _REHEARSAL,
             "Uninstall, then assert the program is gone and the profile and task are not": "always()",
             "DistrictSync-windows-msi-rehearsal": f"always() && {_REHEARSAL}",
+            "DistrictSync-windows-msi-release-logs": f"always() && {_RELEASE}",
             "DistrictSync-windows-msi-signed": _RELEASE,
         }
         for name in (
@@ -529,13 +558,9 @@ def _msi_path_steps(path: str) -> list[str]:
 
 
 def _evaluate_msi_path(event_name: str, msi_path: str | None) -> str:
-    """Evaluate the job's MSI_PATH expression: GitHub's ``&&``/``||``/``==`` behave as Python's and/or/== on strings."""
     expr = JOBS["installer-msi"]["env"]["MSI_PATH"]
     assert expr.startswith("${{ ") and expr.endswith(" }}")
-    python = expr[4:-3].replace("&&", " and ").replace("||", " or ")
-    assert set(re.findall(r"[a-z_]+\.[a-z_]+", python)) == {"github.event_name", "inputs.msi_path"}
-    python = python.replace("github.event_name", repr(event_name)).replace("inputs.msi_path", repr(msi_path or ""))
-    return eval(python)  # noqa: S307 - a literal from our own workflow, its only names substituted above
+    return _evaluate(expr[4:-3], {"github.event_name": event_name, "inputs.msi_path": msi_path or ""})
 
 
 _SHARED_STEPS = [
@@ -599,8 +624,21 @@ class TestTheReleaseShapeDryMode:
             *_CHECKS,
             _AGREE,
             _UNINSTALL,
+            "actions/upload-artifact:DistrictSync-windows-msi-release-logs",
             "actions/upload-artifact:DistrictSync-windows-msi-signed",
         ]
+
+    def test_the_release_path_keeps_its_logs_on_a_failure_under_a_name_nothing_publishes(self):
+        logs = [s for s in _uploads("installer-msi") if s["with"]["name"] == "DistrictSync-windows-msi-release-logs"]
+        assert len(logs) == 1
+        assert logs[0]["if"] == f"always() && {_RELEASE}"
+        assert logs[0]["with"]["path"] == "msi-*.log" and logs[0]["with"]["retention-days"] == 1
+        downloaded = [
+            s["with"]["name"] for s in ASSETS_ACTION["runs"]["steps"] if "download-artifact@" in str(s.get("uses"))
+        ]
+        assert "DistrictSync-windows-msi-signed" in downloaded  # positive twin
+        assert "DistrictSync-windows-msi-release-logs" not in downloaded
+        assert "release-logs" not in _PUBLISH_TEXT
 
     def test_a_release_shape_dispatch_from_a_tag_is_refused(self):
         """A dispatch run from a tag would sign a throwaway MSI with a real release number; the refusal comes first."""
