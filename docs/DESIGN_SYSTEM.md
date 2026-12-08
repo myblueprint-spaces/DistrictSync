@@ -23,7 +23,8 @@ brand mark** (it signifies DistrictSync — "roster sync for SpacesEDU").
 ## Principles
 1. **Verdict-first.** The health band ("did the roster sync?") is the top content element — a
    plain-language answer before any metric.
-2. **ONE filled primary per screen.** Exactly one `primary_button` carries the screen's main action;
+2. **ONE filled primary per screen.** Exactly one `primary_button` carries the screen's main action
+   (or none, when no action on the screen can succeed, e.g. the grant window for a non-administrator);
    every other action is a `secondary_button` (outlined) or `text_button` (tertiary). This is *why*
    Direction B inverted the old filled-navy secondary to outlined.
 3. **Colour is semantic-only.** Green / amber / red mean healthy / attention / failed and nothing

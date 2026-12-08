@@ -57,7 +57,7 @@ NOT_ADMIN_HEADLINE = "Your Windows account is not an administrator on this compu
 NOT_ADMIN_DETAIL = (
     "Ask an administrator on this computer to give your account access, or open DistrictSync signed in to Windows as "
     "an administrator. Windows only grants access to an administrator who asks for their own account, so asking from "
-    "here would not work."
+    "here would not work. If you were just made an administrator, sign out of Windows and back in first."
 )
 
 # Failure copy — one entry per outcome, cause-first, and never a republished sentinel.

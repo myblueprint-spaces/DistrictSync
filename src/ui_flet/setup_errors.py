@@ -397,9 +397,9 @@ _PROVISION_STEP_COPY: dict[ProvisionStep, str] = {
         "create. An administrator needs to remove or repair that folder; the Help page has our support contact."
     ),
     ProvisionStep.PRE_EXISTING_UPDATER: (
-        "There is already a folder where DistrictSync's updater keeps its state on this computer, and DistrictSync "
-        "didn't make it — so nothing was changed. DistrictSync will not adopt a folder it didn't create. An "
-        "administrator should check what is in it and who created it, then remove it."
+        "There is already a folder where DistrictSync's updater keeps its state on this computer, and its owner or "
+        "permissions aren't the ones DistrictSync expects — so nothing was changed. It holds no settings or run "
+        "history. An administrator should check what is in it and who created it, then remove it."
     ),
     ProvisionStep.CREATE: (
         "Windows wouldn't create the shared settings folder on this computer, so nothing was changed. Security "

@@ -20,7 +20,7 @@ from collections.abc import Callable
 
 import flet as ft
 
-from src.scheduler.machine_setup import NOT_HANDED_OVER, WINDOW_NOT_SET_UP, MachineSetupResult
+from src.scheduler.machine_setup import NOT_HANDED_OVER, WINDOW_NOT_SET_UP, MachineSetupResult, window_line
 from src.ui_flet import components, tokens
 from src.update import policy
 from src.update.setting import MODE_LABELS
@@ -81,7 +81,7 @@ def build_machine_setup_body(
         if result.handed_over:
             reexec()  # the shared profile is in use: the app starts on it
             return
-        lines = [line for line in result.lines if line != NOT_HANDED_OVER]
+        lines = [window_line(line) for line in result.lines if line != NOT_HANDED_OVER]
         host.content = _frame(
             components.ErrorCard(
                 FAILED_HEADLINE,

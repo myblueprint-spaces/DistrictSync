@@ -502,10 +502,6 @@ def build_app_body(
     return body
 
 
-# The app body's reading cap: a screen's column is at most this wide, centred (2026-08-05).
-READING_WIDTH = 960
-
-
 def centred_cap(content: ft.Control, width: int) -> ft.Row:
     """``content`` in a column at most ``width`` wide, CENTRED, and never wider than the space there is.
 
@@ -526,7 +522,7 @@ def reading_column(inner: ft.Control) -> ft.Row:
     """A screen behind the rail, in the app body's centred reading column (owner decision 2026-08-05, superseding
     0032 Tier-1 #5's left-anchor: on a maximised window the column hugged the rail with a huge dead right margin). A
     screen that scrolls a wide region horizontally (Run History's table) does so INSIDE this cap."""
-    return centred_cap(inner, READING_WIDTH)
+    return centred_cap(inner, tokens.width_reading)
 
 
 # The launch form's width. Much narrower than a screen's ~960px reading cap: this is one
