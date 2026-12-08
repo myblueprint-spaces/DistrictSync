@@ -20,7 +20,7 @@ from unittest.mock import patch
 
 import pytest
 
-from src.scheduler import elevated_apply, elevation, provision_session, task_com, windows
+from src.scheduler import elevated_apply, elevation, provision_session, provisioning, task_com, windows
 from src.scheduler.provision_session import ProvisionOutcome, request_provision
 from src.scheduler.task_com import Principal, PrincipalKind
 from src.ui_flet import setup_errors
@@ -192,7 +192,7 @@ class TestThePrivilegedHalfRefusesToo:
         }
 
     def test_a_foreign_principal_against_a_per_user_copy_is_refused(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(windows, "current_run_as_user", lambda: "PC\\admin")
+        monkeypatch.setattr(provisioning, "token_account", lambda: "PC\\admin")
         payload = self._payload(_installed_layout(tmp_path), kind=PrincipalKind.PASSWORD, user=_SERVICE, password="pw")
         with (
             patch.object(task_com, "register_task_definition") as reg,
@@ -202,12 +202,12 @@ class TestThePrivilegedHalfRefusesToo:
         reg.assert_not_called()
 
     def test_positive_twin_the_signed_in_account_and_the_single_file_exe_still_register(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(windows, "current_run_as_user", lambda: _SERVICE)
+        monkeypatch.setattr(provisioning, "token_account", lambda: _SERVICE)
         own = self._payload(_installed_layout(tmp_path), kind=PrincipalKind.PASSWORD, user=_SERVICE, password="pw")
         with patch.object(task_com, "register_task_definition") as reg:
             elevated_apply._do_register(own)
         assert reg.call_count == 1
-        monkeypatch.setattr(windows, "current_run_as_user", lambda: "PC\\admin")
+        monkeypatch.setattr(provisioning, "token_account", lambda: "PC\\admin")
         loose = self._payload(_portable(tmp_path), kind=PrincipalKind.PASSWORD, user=_SERVICE, password="pw")
         with patch.object(task_com, "register_task_definition") as reg:
             elevated_apply._do_register(loose)
@@ -263,7 +263,7 @@ class TestTheProfileRoots:
 
 class TestTheProvisionOpRefusesBeforeAnyChange:
     def test_a_foreign_principal_against_a_per_user_copy_never_reaches_apply_provision(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(windows, "current_run_as_user", lambda: r"PC\admin")
+        monkeypatch.setattr(provisioning, "token_account", lambda: r"PC\admin")
         payload = {
             "op": "provision",
             "task_name": "DistrictSync_Daily",

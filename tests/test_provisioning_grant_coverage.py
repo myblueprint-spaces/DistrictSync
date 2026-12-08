@@ -81,7 +81,7 @@ def acl(monkeypatch, machine_root):
     monkeypatch.setattr(provisioning, "_create_directory_with_sddl", _create)
     monkeypatch.setattr(provisioning, "_run_icacls", model.icacls)
     monkeypatch.setattr(provisioning, "_account_sid", _sid)
-    monkeypatch.setattr(provisioning, "current_run_as_user", lambda: _GRANTEE)
+    monkeypatch.setattr(provisioning, "token_account", lambda: _GRANTEE)
     monkeypatch.setattr(paths_module, "assert_machine_dir_trusted", lambda path: None)
     monkeypatch.setattr(paths_module, "assert_no_open_aces", lambda path: None)
     return model
