@@ -28,6 +28,12 @@ Per-release download links and auto-generated commit notes live on the
   log file names or run history: it tells accounts apart with a short code. Districts already using `DistrictSync-windows.exe` or `DistrictSync-Setup.exe` do not
   need to change anything. See the IT deployment guide (plan 0055).
 
+- **The release now carries `DistrictSync.msi` and the Group Policy templates.** Each release attaches the signed
+  machine-wide installer as `DistrictSync.msi` and the templates as `DistrictSync-GroupPolicy.zip`
+  (`DistrictSync.admx` and `en-US/DistrictSync.adml`), each with its line in `SHA256SUMS.txt`. The MSI is installed and
+  checked on a build machine before it is attached. Automatic updates are not switched on yet: to update, run the newer
+  release's `DistrictSync.msi`. See the IT deployment guide (DSYNC-103).
+
 - **A Windows installer.** Each release now also has `DistrictSync-Setup.exe`, signed by
   myBlueprint Corp. It installs DistrictSync for the signed-in Windows user without
   administrator rights, adds a Start menu entry, and can be removed from Windows Settings ›

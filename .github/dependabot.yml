@@ -30,7 +30,10 @@ updates:
           - "flet-*"
 
   - package-ecosystem: "github-actions"
-    directory: "/"
+    # "/" covers .github/workflows; the local composite actions pin actions too (release-assets, DSYNC-103).
+    directories:
+      - "/"
+      - "/.github/actions/*"
     schedule:
       interval: "weekly"
       day: "monday"
