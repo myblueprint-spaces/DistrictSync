@@ -42,10 +42,16 @@ The password exists in this process only as the payload field handed to
 ``task_com.register_task_definition`` (an in-process BSTR to ``RegisterTaskDefinition``) —
 never argv, never env, never the result, and there is no logger here to leak it to.
 
-**The same dispatch, in process (DSYNC-119).** When the parent is ALREADY elevated, ``windows.run_elevated_op``
-skips the child and the DPAPI seal entirely and calls :func:`run_in_process`, which runs THIS module's
-:func:`_dispatch` into an in-memory sink through the same :func:`_write_result`. One body for both paths: the ops,
-their re-validation, refusals and floor cannot drift between "elevated child" and "elevated parent".
+**The same child, started directly (DSYNC-119): ``--elevated-apply --stdin``.** When the parent is ALREADY
+elevated, ``windows.run_elevated_op`` starts THIS entry point by ``CreateProcess`` (no prompt, no DPAPI seal: over a
+WinRM / SSH network logon the seal cannot be made) as a detached child that a dropped session, Ctrl+C or a closed
+window cannot stop halfway. The payload arrives as JSON on STDIN (an anonymous pipe only the parent and this child
+hold), runs through the very same :func:`_dispatch`, and the result is written as ONE JSON line to STDOUT
+(:func:`_emit_result`, on a private copy of the stdout handle; anything else that writes to stdout goes to the null
+device). There is no request file and so no cross-account rung: a direct child runs under the parent's own token.
+One body for both paths: the ops, their re-validation, refusals and floor cannot drift between the two launches.
+The grantee of every "this account" grant is read from THIS process's token (``provisioning.token_account``), never
+from ``%USERDOMAIN%\\%USERNAME%``, which a child inherits from whoever started it.
 """
 
 from __future__ import annotations
@@ -61,6 +67,10 @@ if TYPE_CHECKING:
 
 # The request file is DPAPI-sealed by the parent and small; anything larger is not ours.
 _MAX_REQUEST_BYTES = 64 * 1024
+
+#: DSYNC-119: ``--elevated-apply --stdin`` is the DIRECT child (an already-elevated parent): the payload on stdin,
+#: the result on stdout. The ONE spelling, shared with ``windows.direct_child_argv``.
+STDIN_REQUEST = "--stdin"
 
 # The cross-SID sentinel — MUST match what src/scheduler/windows.py maps to
 # _MSG_DIFFERENT_ACCOUNT (the contract the retired PS bootstrap established).
@@ -95,11 +105,11 @@ CHILD_REFUSALS: tuple[str, ...] = (
 
 
 class _MemoryResult:
-    """The in-process result sink (DSYNC-119): what the child would have written, kept in memory instead.
+    """The stdin mode's result sink (DSYNC-119): what the file child would have written, held until it is emitted.
 
-    The direct path (an ALREADY-elevated parent, :func:`run_in_process`) runs the very same :func:`_dispatch` the
-    child runs, and every result goes through the very same :func:`_write_result`, so the two paths cannot drift in
-    shape and the refusal-vocabulary scan over ``_write_result`` calls still sees every refusal.
+    The direct child (``--elevated-apply --stdin``) runs the very same :func:`_dispatch` the file child runs, and every
+    result goes through the very same :func:`_write_result`, so the two launches cannot drift in shape and the
+    refusal-vocabulary scan over ``_write_result`` calls still sees every refusal.
     """
 
     def __init__(self) -> None:
@@ -142,6 +152,8 @@ def _write_result(
 
 def run_elevated_apply(args: list[str]) -> int:
     """The child entry. Returns the process exit code (0 whenever a result was written)."""
+    if args == [STDIN_REQUEST]:
+        return _apply_from_stdin()
     if len(args) != 2:
         return 2  # no trustworthy result path — the parent resolves via read-back
 
@@ -199,33 +211,92 @@ def _apply(req_path: Path, res_path: Path) -> int:
     return 0
 
 
-def run_in_process(payload: dict[str, object]) -> dict[str, object]:
-    """Run ONE op in THIS process; return the result the child would have written (DSYNC-119). Total.
+def _apply_from_stdin() -> int:
+    """``--elevated-apply --stdin``: the DIRECT child (DSYNC-119). Payload on stdin, ONE result line on stdout. Total.
 
-    Reached only from ``windows.run_elevated_op`` when the parent is ALREADY elevated (an elevated prompt, or a
-    remote PowerShell / SSH session as an administrator). The parent already holds the rights, so there is no UAC
-    child and no DPAPI-sealed request, which matters: over a network logon the seal itself fails.
-
-    The payload goes through JSON first, so the op sees exactly what the child would have unsealed. Everything after
-    that is the child's own :func:`_dispatch`, with its re-validation, refusals and floor. The password stays an
-    in-memory field of the payload: never argv, never env, and nothing here logs.
+    The same fail-closed ladder as the file child, minus the two rungs that only a sealed file has (the DPAPI unseal
+    and the cross-account read): a read failure is ``_MSG_REQUEST_MISSING``, an oversized request
+    ``_MSG_REQUEST_INVALID``, an unparseable or non-object one ``_MSG_REQUEST_UNREADABLE``, then :func:`_dispatch`.
+    The stdout handle is claimed FIRST, so nothing else this process prints can be mistaken for the result.
     """
+    out = _claim_result_channel()
     sink = _MemoryResult()
     try:
-        decoded = json.loads(json.dumps(payload))
-        if isinstance(decoded, dict):
-            _dispatch(decoded, sink)
+        raw = _read_request_stdin()
+        if raw is None:
+            _write_result(sink, False, _MSG_REQUEST_MISSING)
+        elif len(raw) > _MAX_REQUEST_BYTES:
+            _write_result(sink, False, _MSG_REQUEST_INVALID)
         else:
-            _write_result(sink, False, _MSG_REQUEST_UNREADABLE)
-    except Exception:  # noqa: BLE001 - the child's floor, in process: a refusal beats a traceback
+            payload = _decode_request(raw)
+            if payload is None:
+                _write_result(sink, False, _MSG_REQUEST_UNREADABLE)
+            else:
+                _dispatch(payload, sink)
+    except Exception:  # noqa: BLE001 - the child floor: a written refusal beats a traceback
         _write_result(sink, False, _MSG_CHILD_FLOOR)
     if sink.value is None:
         _write_result(sink, False, _MSG_CHILD_FLOOR)
-    return sink.value or {"ok": False, "message": _MSG_CHILD_FLOOR}
+    _emit_result(out, sink.value or {"ok": False, "message": _MSG_CHILD_FLOOR})
+    return 0
+
+
+def _decode_request(raw: bytes) -> dict[str, object] | None:
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except ValueError:  # UnicodeDecodeError and JSONDecodeError are both ValueErrors
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _read_request_stdin() -> bytes | None:  # pragma: no cover - the real pipe; exercised by the Windows round trip
+    """Read the whole request from stdin (fd 0), at most one byte past the cap. ``None`` when it cannot be read."""
+    chunks: list[bytes] = []
+    size = 0
+    try:
+        while size <= _MAX_REQUEST_BYTES:
+            chunk = os.read(0, _MAX_REQUEST_BYTES + 1 - size)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            size += len(chunk)
+    except OSError:
+        return None
+    return b"".join(chunks)
+
+
+def _claim_result_channel() -> int | None:  # pragma: no cover - fd plumbing; exercised by the Windows round trip
+    """Keep a private copy of stdout for the result and point fd 1 at the null device. ``None`` = no stdout."""
+    try:
+        private = os.dup(1)
+    except OSError:
+        return None
+    try:
+        null = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(null, 1)
+        finally:
+            os.close(null)
+    except OSError:
+        pass  # the result still goes to the private copy; a stray line before it is skipped by the parent's parser
+    return private
+
+
+def _emit_result(fd: int | None, value: dict[str, object]) -> None:  # pragma: no cover - the real pipe
+    """Write the result as ONE JSON line to the claimed stdout. A parent that has gone away is not an error."""
+    if fd is None:
+        return
+    data = (json.dumps(value) + "\n").encode("utf-8")
+    with contextlib.suppress(OSError):
+        while data:
+            written = os.write(fd, data)
+            data = data[written:]
+    with contextlib.suppress(OSError):
+        os.close(fd)
 
 
 def _dispatch(payload: dict[str, object], res_path: Path | _MemoryResult) -> None:
-    """Run the op ``payload`` names and write its result: ONE body for the child and :func:`run_in_process`."""
+    """Run the op ``payload`` names and write its result: ONE body for the file child and the stdin child."""
     from src.scheduler import provisioning, task_com
 
     # --- dispatch (re-validating EVERYTHING in the privileged half) ------------------
@@ -415,16 +486,17 @@ def _refuse_per_user_install(kind: object, user: str, exe: str) -> None:
     """Plan 0055 G0, the privileged half's own floor: a per-user installed copy cannot run as another account.
 
     Raises ``ValueError`` (``_apply`` maps it to ``_MSG_REQUEST_INVALID``); the parent's own checks refuse first.
-    The child runs as the same user as the parent (a different consenting administrator is refused earlier, at
-    the request read or the DPAPI unprotect), so ``current_run_as_user`` is the parent's account. Imported lazily:
-    ``windows`` imports this module at module level.
+    "This account" is the account in THIS process's token (``provisioning.token_account``, DSYNC-119 review), never
+    ``%USERDOMAIN%\\%USERNAME%``, which a child inherits from its parent's environment. A token that cannot be read
+    counts as foreign, so the floor fails closed. Imported lazily: ``windows`` imports this module at module level.
     """
-    from src.scheduler import task_com
-    from src.scheduler.windows import current_run_as_user
+    from src.scheduler import provisioning, task_com
 
-    foreign = (
-        kind is task_com.PrincipalKind.MANAGED_SERVICE_ACCOUNT or user.casefold() != current_run_as_user().casefold()
-    )
+    try:
+        me = provisioning.token_account()
+    except (LookupError, OSError):
+        me = ""
+    foreign = kind is task_com.PrincipalKind.MANAGED_SERVICE_ACCOUNT or not me or user.casefold() != me.casefold()
     if foreign and task_com.runs_from_per_user_install(exe):
         raise ValueError("a per-user installed copy cannot run as another account")
 

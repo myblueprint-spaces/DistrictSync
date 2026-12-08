@@ -278,8 +278,6 @@ class TestTheProvisionOpRefusesBeforeAnyChange:
             "wake_to_run": True,
             "source_data_dir": str(tmp_path / "profile"),
         }
-        from src.scheduler import provisioning
-
         with (
             patch.object(provisioning, "apply_provision") as apply,
             pytest.raises(ValueError, match="per-user installed copy"),

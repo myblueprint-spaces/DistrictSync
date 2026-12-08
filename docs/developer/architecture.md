@@ -197,7 +197,7 @@ mappings:
 | `src/sftp/uploader.py` | `SFTPUploader` — paramiko SFTP + OS keyring credential retrieval |
 | `src/scheduler/windows.py` | Windows Task Scheduler: PowerShell `Register-ScheduledTask` register + tri-state `read_schedule` read-back + `delete_task`; per-op elevation via `elevation.py` |
 | `src/scheduler/schedule_check.py` | The gMSA schedule check (DSYNC-33): the hidden `--schedule-check` mode, the check-task flow run inside the provision op's elevated child, the advisory rights/install reads, and the bounded `ScheduleCheck` result |
-| `src/scheduler/elevation.py` | Windows per-operation elevation IPC primitive (UAC `runas`, DPAPI handshake) so the app itself never runs elevated |
+| `src/scheduler/elevation.py` | Windows per-operation elevation IPC primitive (UAC `runas`, DPAPI handshake) so the app never elevates itself; for a session the user started elevated, the detached direct child (`run_detached`, payload on stdin, result on stdout, DSYNC-119) |
 | `src/scheduler/linux.py` | `crontab` wrapper for Linux cron |
 | `src/quality/report.py` | `DataQualityReport` — missing fields, duplicates, orphaned enrollments |
 | `src/utils/helpers.py` | `normalize_columns()` and other shared utilities |

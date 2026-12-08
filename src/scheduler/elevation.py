@@ -42,7 +42,17 @@ ever running as administrator.
 
   - **Hygiene.** :func:`sweep_orphans` best-effort deletes stale handshake files at
     both app entry points, so a crash between write and cleanup can't leave a
-    lingering (DPAPI-sealed, SID-locked) request file around.
+    lingering (DPAPI-sealed, SID-locked) request file around. (DSYNC-119: an
+    elevated session skips the sweep; the next unelevated start does it.)
+
+  - **Already elevated: the DIRECT child (DSYNC-119).** :func:`run_detached` starts
+    the same ``--elevated-apply`` child by ``CreateProcess`` — no ShellExecute, no
+    prompt, no DPAPI (the child gets the parent's elevated token, and over a WinRM /
+    SSH network logon the seal cannot even be made). The payload rides an inherited
+    anonymous pipe on the child's STDIN, the sanitized result comes back on its
+    STDOUT (:func:`parse_result`), the child is detached from the console, the Ctrl+C
+    group and the job, and a timeout never terminates it. The password is still in
+    no argv, no environment, no file and no log.
 
 All Windows-only ``ctypes`` calls execute only under a ``sys.platform == "win32"``
 guard (and are individually mockable seams), so the module imports and its
@@ -113,12 +123,36 @@ ELEVATED_SHELL_ADVICE = (
 )
 
 
+#: DSYNC-119 review: the DPAPI ``CryptProtectData`` errors that mean "this LOGON has no credentials to seal with" (a
+#: WinRM or SSH network logon), as unsigned 32-bit codes. ``SEC_E_DELEGATION_REQUIRED`` (0x80090345, "the computer
+#: must be trusted for delegation") is the code measured over WinRM; ``NTE_BAD_KEY_STATE`` (0x8009000B, "key not valid
+#: for use in specified state") is the same class reached when the master key cannot be unlocked. ONLY these get the
+#: "use an elevated shell" refusal; any other DPAPI error is a plain ``OSError`` (the caller's "could not start").
+SEAL_NETWORK_LOGON_CODES = frozenset({0x80090345, 0x8009000B})
+
+
 class SealUnavailable(OSError):
-    """The DPAPI CurrentUser seal of an elevation request failed (DSYNC-119). Carries no payload text.
+    """The DPAPI CurrentUser seal failed with the network-logon class (DSYNC-119). Carries the code, no payload text.
 
     An ``OSError`` on purpose: every existing ``except OSError`` around a handshake still catches it, so a caller
     that has not learnt the new outcome degrades to its old "could not start" rather than a traceback.
     """
+
+    def __init__(self, code: int) -> None:
+        self.code = code
+        super().__init__(f"The elevation request could not be protected for this Windows logon (0x{code:08X}).")
+
+
+#: The child is started by CreateProcess with these flags when the session is ALREADY elevated (DSYNC-119 review).
+#: ``DETACHED_PROCESS``: no console, so closing the parent's console window or a console control event cannot reach
+#: it (and no window: ``CREATE_NO_WINDOW`` is ignored beside it, so it is never passed). ``CREATE_NEW_PROCESS_GROUP``:
+#: Ctrl+C / Ctrl+Break in the parent's group are not delivered to it. ``CREATE_BREAKAWAY_FROM_JOB``: a job the parent
+#: runs in (WinRM's shell host, sshd's session) does not take the child down when the session ends.
+DETACHED_PROCESS = 0x00000008
+CREATE_NEW_PROCESS_GROUP = 0x00000200
+CREATE_BREAKAWAY_FROM_JOB = 0x01000000
+DETACHED_CHILD_FLAGS = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+_ERROR_ACCESS_DENIED = 5  # CreateProcess's answer when the parent's job does not allow breakaway
 
 
 @dataclass(frozen=True)
@@ -239,9 +273,16 @@ def write_request(payload: dict[str, object]) -> Path:
     try:
         protected = protect_blob(raw)
     except OSError as exc:
-        # DSYNC-119: typed so the seam can say "use an elevated shell" instead of "could not start". The
-        # message names the call only; the payload (which may carry a password) is never in it.
-        raise SealUnavailable("The elevation request could not be protected for this Windows logon.") from exc
+        # DSYNC-119: the Windows error number is logged (never the payload, which may carry a password), and ONLY
+        # the measured network-logon class is typed as SealUnavailable, so the seam says "use an elevated shell"
+        # for that and nothing else. Any other DPAPI failure propagates as the plain OSError it was.
+        code = getattr(exc, "code", None)
+        unsigned = None if code is None else int(code) & 0xFFFFFFFF
+        shown = "unknown" if unsigned is None else f"0x{unsigned:08X}"
+        logger.error("The elevation request could not be protected for the permission prompt (DPAPI error %s).", shown)
+        if unsigned in SEAL_NETWORK_LOGON_CODES:
+            raise SealUnavailable(unsigned) from exc
+        raise
     directory = paths.handshake_dir()
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{_HANDSHAKE_PREFIX}{secrets.token_hex(16)}.req"
@@ -281,6 +322,25 @@ def read_result(path: Path) -> dict[str, object] | None:
     if not isinstance(data, dict):
         return None
     return data
+
+
+def parse_result(output: bytes | None) -> dict[str, object] | None:
+    """The direct child's result: the LAST non-blank line of its stdout, as a JSON object. Never raises (DSYNC-119).
+
+    The same sanitized ``{ok, message, ...}`` the UAC child writes to its result file, held to the same size cap.
+    The last line rather than the whole stream, so a stray line written before the result cannot hide it; anything
+    unreadable is ``None``, exactly what :func:`read_result` answers for a missing or garbled file.
+    """
+    if not output:
+        return None
+    lines = [line for line in output.splitlines() if line.strip()]
+    if not lines or len(lines[-1]) > _MAX_RESULT_BYTES:
+        return None
+    try:
+        data = json.loads(lines[-1].decode("utf-8-sig"))
+    except ValueError:  # UnicodeDecodeError and JSONDecodeError are both ValueErrors
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def sweep_orphans(max_age_s: float = 3600.0) -> int:
@@ -432,3 +492,80 @@ def run_elevated(file: str, params: str, *, timeout_s: float) -> ElevationOutcom
         return ElevationOutcome(ElevationResult.COMPLETED, exit_code=_get_exit_code(handle))
     finally:
         _close_handle(handle)
+
+
+# --------------------------------------------------------------------------- #
+# DSYNC-119: the DIRECT child, for a session that is ALREADY elevated.         #
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class DetachedRun:
+    """What :func:`run_detached` came back with: the bounded outcome, and the child's stdout once it exited."""
+
+    outcome: ElevationOutcome
+    output: bytes | None = None
+    broke_away: bool = False
+
+
+def _spawn_detached(argv: list[str], flags: int) -> subprocess.Popen[bytes]:
+    return subprocess.Popen(  # nosec B603 - our own exe, a list argv, shell=False; the payload rides stdin
+        argv,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        creationflags=flags,
+        shell=False,
+        close_fds=True,
+    )
+
+
+def run_detached(argv: list[str], stdin_bytes: bytes, *, timeout_s: float) -> DetachedRun:
+    """Start ``argv`` as a DETACHED child, hand it ``stdin_bytes``, and wait a bounded time. Never raises (DSYNC-119).
+
+    For a session that is ALREADY elevated: the child inherits the parent's (elevated) token, so there is no UAC
+    prompt and nothing to seal. The review found that running the op IN this process let a dropped WinRM / SSH
+    session, Ctrl+C or a closed window stop it halfway; a separate child that none of those reach finishes what it
+    started:
+
+    * **Spawn.** ``CreateProcess`` (never ShellExecute), a list argv, no shell, flags :data:`DETACHED_CHILD_FLAGS`
+      plus :data:`CREATE_BREAKAWAY_FROM_JOB`. When the parent's job forbids breakaway, ``CreateProcess`` refuses with
+      ``ERROR_ACCESS_DENIED`` and nothing started, so it is retried ONCE inside the job (still off the console and the
+      Ctrl+C group), with a WARNING: in that host, ending the session can still end the change. Any other launch
+      failure is ``LAUNCH_FAILED``.
+    * **Payload.** ``stdin_bytes`` (it may carry a password) is written to an anonymous pipe only this parent and
+      this child hold, then closed: never argv, never the environment, never a file, never a log.
+    * **Result.** The child's stdout, a second anonymous pipe (``stderr`` is discarded); :func:`parse_result` reads it.
+    * **Timeout.** A bounded wait (never infinite), and on expiry the child is NOT terminated: the ops it runs are
+      bounded steps that must not stop between a delete and its re-register, so it is left to finish and the caller
+      reports what a read-back can confirm (``TIMEOUT``, which every caller already resolves that way).
+    """
+    if sys.platform != "win32":
+        return DetachedRun(ElevationOutcome(ElevationResult.LAUNCH_FAILED, error="Only available on Windows."))
+    broke_away = True
+    try:
+        try:
+            proc = _spawn_detached(argv, DETACHED_CHILD_FLAGS | CREATE_BREAKAWAY_FROM_JOB)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != _ERROR_ACCESS_DENIED:
+                raise
+            logger.warning(
+                "This session's job does not allow the change to run outside it (no job breakaway), so it runs "
+                "inside it: keep this session open until DistrictSync finishes."
+            )
+            broke_away = False
+            proc = _spawn_detached(argv, DETACHED_CHILD_FLAGS)
+    except (OSError, ValueError) as exc:
+        detail = getattr(exc, "winerror", None) or type(exc).__name__
+        return DetachedRun(ElevationOutcome(ElevationResult.LAUNCH_FAILED, error=f"CreateProcess failed ({detail})."))
+    try:
+        output, _ = proc.communicate(input=stdin_bytes, timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        logger.warning(
+            "The change is still running after %s seconds; it was left to finish, and is confirmed by reading back.",
+            int(timeout_s),
+        )
+        return DetachedRun(ElevationOutcome(ElevationResult.TIMEOUT), broke_away=broke_away)
+    return DetachedRun(
+        ElevationOutcome(ElevationResult.COMPLETED, exit_code=proc.returncode), output=output, broke_away=broke_away
+    )

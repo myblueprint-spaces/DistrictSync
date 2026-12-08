@@ -45,11 +45,14 @@ Per-release download links and auto-generated commit notes live on the
   PowerShell (WinRM) or SSH, `DistrictSync.exe --machine-setup` stopped with "Could not start the shared-settings
   change", and every later step was refused because the computer was not set up. When you run DistrictSync from an
   administrator session (an elevated PowerShell or command prompt, or a remote PowerShell or SSH session as an
-  administrator), it now makes the change directly, with no permission prompt: machine setup, `--schedule-register`,
-  `--schedule-remove`, `--migrate --apply` and the update setting. From a session that is not elevated and cannot
-  show the permission prompt, it now says to run DistrictSync.exe from an elevated PowerShell or command prompt, or
-  to connect as an administrator, and exits 1. DistrictSync still never asks to run as administrator by itself
-  (DSYNC-119).
+  administrator), it now makes the change with no permission prompt: machine setup, `--schedule-register`,
+  `--schedule-remove`, `--migrate --apply` and the update setting. The change runs in a separate background
+  process, so pressing Ctrl+C or closing the window cannot stop it halfway, and neither can a dropped remote
+  session where Windows lets that process leave the session (otherwise DistrictSync warns you to keep the session
+  open). If the change takes longer than expected, DistrictSync lets it finish and reports what it can confirm.
+  From a session that is not elevated and cannot show the permission prompt, it now says to run DistrictSync.exe
+  from an elevated PowerShell or command prompt, or to connect as an administrator, and exits 1. DistrictSync still
+  never asks to run as administrator by itself (DSYNC-119).
 - **A second administrator on a shared install can now open DistrictSync after giving their account
   access.** On a computer where DistrictSync's settings are shared (the machine-wide installer, or the
   `DistrictSync-windows.exe` scheduled for a service account), the "Ask Windows for permission" step gave

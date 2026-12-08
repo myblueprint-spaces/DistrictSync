@@ -811,11 +811,18 @@ def _cli(argv: list[str] | None) -> int:
             print(NOT_SET_UP_CLI)
             return 1
 
+    # DSYNC-119 review F3: a session the USER started elevated (an elevated prompt, WinRM / SSH as an administrator)
+    # skips the preamble's best-effort file work in user-writable places, the same work --elevated-apply is
+    # dispatched above for that reason: the legacy migration here and the orphan sweep below. The next unelevated
+    # start does both; until then ``user_data_dir`` reads the legacy profile in place. The log sink is kept.
+    from src.scheduler.windows import skips_profile_housekeeping
+
     # Relocate a legacy ~/.districtsync profile to the platform data dir BEFORE
     # configuring the log sink, so the log opens in the post-migration location.
     # Idempotent + failure-safe (falls back to the legacy dir on any error, never
     # raises), so this is a cheap exists()-check no-op on every already-migrated run.
-    migrate_legacy_data_dir()
+    if not skips_profile_housekeeping():
+        migrate_legacy_data_dir()
 
     # Borrow the launching terminal's console (Windows GUI-subsystem exe) BEFORE
     # logging is configured, so logging.conf's WARNING+ consoleHandler binds to a
@@ -843,10 +850,11 @@ def _cli(argv: list[str] | None) -> int:
         else "not attached (POSIX, no parent console, or streams already usable)",
     )
 
-    # Best-effort sweep of any orphaned elevation-handshake files (D5) — never fatal.
-    from src.scheduler.elevation import sweep_orphans
+    # Best-effort sweep of any orphaned elevation-handshake files (D5) — never fatal. Skipped when elevated (F3 above).
+    if not skips_profile_housekeeping():
+        from src.scheduler.elevation import sweep_orphans
 
-    sweep_orphans()
+        sweep_orphans()
 
     # Single source (src/utils/version.py): build-stamped tag → package
     # metadata → "dev". A frozen exe reports the real release via the

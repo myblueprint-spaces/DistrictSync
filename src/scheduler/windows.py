@@ -101,6 +101,7 @@ from __future__ import annotations
 
 import contextlib
 import getpass
+import json
 import logging
 import os
 import sys
@@ -792,43 +793,63 @@ class ElevatedRun:
 
 
 def runs_ops_directly() -> bool:
-    """Whether elevated ops run IN THIS PROCESS (DSYNC-119): the user started DistrictSync elevated.
+    """Whether elevated ops run in a DIRECT child, with no prompt (DSYNC-119): the user started DistrictSync elevated.
 
     The app never elevates itself by default; this only USES elevation the user already has (an elevated prompt,
     or remote PowerShell / SSH as an administrator, where the DPAPI seal of a UAC request cannot even be made).
     A separate name from :func:`is_elevated` so the test suite can pin every test to the UAC path (an elevated CI
-    runner must never run a real op in-process) without changing what ``is_elevated`` itself reports.
+    runner must never spawn a real elevated child) without changing what ``is_elevated`` itself reports.
     """
     return is_elevated()
 
 
-def run_elevated_op(payload: dict[str, object], *, timeout_s: float | None = None) -> ElevatedRun:
-    """THE seam that decides "direct vs UAC child" for every elevated op (DSYNC-119).
+def skips_profile_housekeeping() -> bool:
+    """Whether an entry point skips the preamble's user-file housekeeping (DSYNC-119 review F3): the session is elevated.
 
-    * **Already elevated** → :func:`src.scheduler.elevated_apply.run_in_process`: the SAME dispatch the child runs,
-      in this process, on a bounded worker (the child's wait budget; on expiry → ``TIMEOUT``, which every caller
-      already resolves honestly). No DPAPI seal, no handshake file, no ShellExecute. In process rather than a
-      direct subprocess because the parent already holds the rights, the op functions take the payload, and a
-      subprocess would need the payload handed over somehow; the password stays in memory instead.
+    The CLI (``main._cli``) and the window (``launcher.main``) migrate a legacy ``~/.districtsync`` profile and sweep
+    stale handshake files: best-effort file work in user-writable places, which ``--elevated-apply`` is dispatched
+    above precisely so an elevated token never does it. A session the USER started elevated skips both too; the next
+    unelevated start does them. The log sink is kept (it writes only the log). Its own name, like
+    :func:`runs_ops_directly`, so the suite pins it without changing :func:`is_elevated`.
+    """
+    return is_elevated()
+
+
+def direct_child_argv() -> list[str]:
+    """The direct child's command line as a LIST (DSYNC-119): the same ``--elevated-apply`` entry, reading stdin.
+
+    The same exe and ``-m src.main`` rule as :func:`_run_elevated_child` (:func:`module_prefix`), and nothing secret:
+    the payload rides the child's stdin.
+    """
+    from src.scheduler.elevated_apply import STDIN_REQUEST
+
+    exe = Path(sys.executable)
+    return [str(exe), *module_prefix(exe).split(), "--elevated-apply", STDIN_REQUEST]
+
+
+def run_elevated_op(payload: dict[str, object], *, timeout_s: float | None = None) -> ElevatedRun:
+    """THE seam that decides "direct child vs UAC child" for every elevated op (DSYNC-119).
+
+    * **Already elevated** → :func:`src.scheduler.elevation.run_detached`: the SAME ``--elevated-apply`` child (the
+      same ``_dispatch``, re-validation, refusals and floor), started directly by ``CreateProcess`` rather than behind
+      a prompt, detached from the console, the Ctrl+C group and the job, so a dropped WinRM / SSH session, Ctrl+C or a
+      closed window cannot stop it halfway (the in-process design the review refuted could). The payload goes over
+      the child's stdin (no DPAPI, no handshake file), the sanitized result comes back on its stdout, and a timeout
+      leaves the child to finish (``TIMEOUT``; each caller confirms by reading back).
     * **Not elevated** → the UAC child, unchanged: seal the request, launch ``--elevated-apply`` behind ONE prompt,
-      read the result. A seal that fails (``elevation.SealUnavailable``: a network logon with no credentials to seal
-      with) is ``SEAL_UNAVAILABLE``, never launched. Any other handshake failure still RAISES ``OSError`` /
+      read the result. A seal that fails with the network-logon class (``elevation.SealUnavailable``) is
+      ``SEAL_UNAVAILABLE``, never launched. Any other handshake failure still RAISES ``OSError`` /
       ``RuntimeError`` / ``ValueError``, which every caller already catches as "could not start".
 
-    ``timeout_s`` ``None`` keeps :data:`_ELEV_TIMEOUT_S`. The handshake files are always cleaned up here.
+    ``timeout_s`` ``None`` keeps :data:`_ELEV_TIMEOUT_S`, on both paths. The handshake files are always cleaned up here.
     """
+    budget = _ELEV_TIMEOUT_S if timeout_s is None else timeout_s
     if runs_ops_directly():
-        from src.scheduler import elevated_apply
-
-        budget = _ELEV_TIMEOUT_S if timeout_s is None else timeout_s
-        logger.info("This session is already elevated; making the change directly (no permission prompt).")
-        try:
-            result = task_com.bounded(
-                lambda: elevated_apply.run_in_process(payload), timeout_s=budget, label="elevated change"
-            )
-        except task_com.BoundedTimeout:
-            return ElevatedRun(ElevationOutcome(ElevationResult.TIMEOUT), direct=True)
-        return ElevatedRun(ElevationOutcome(ElevationResult.COMPLETED, exit_code=0), result, direct=True)
+        logger.info("This session is already elevated; making the change in a separate process (no permission prompt).")
+        detached = elevation.run_detached(direct_child_argv(), json.dumps(payload).encode("utf-8"), timeout_s=budget)
+        if detached.outcome.result is not ElevationResult.COMPLETED:
+            return ElevatedRun(detached.outcome, direct=True)
+        return ElevatedRun(detached.outcome, elevation.parse_result(detached.output), direct=True)
 
     req_path: Path | None = None
     res_path: Path | None = None
@@ -857,7 +878,8 @@ def _map_pre_consent_failure(outcome: ElevationOutcome) -> str | None:
     """Map a DECLINED / LAUNCH_FAILED / SEAL_UNAVAILABLE outcome to its canonical message, else None.
 
     Deliberately does NOT handle TIMEOUT: a timeout is only reachable AFTER UAC consent, so
-    the terminated child may already have registered/removed the task — the register/delete
+    the child (terminated on the UAC path, left to finish on the direct path, DSYNC-119) may already have
+    registered/removed the task — the register/delete
     flows resolve TIMEOUT (and COMPLETED) with a read-back rather than assert failure.
     """
     if outcome.result is ElevationResult.DECLINED:
@@ -1046,7 +1068,7 @@ def _register_elevated(
         "wake_to_run": wake_to_run,
     }
     logger.info("Registering scheduled task '%s' via one-time elevation (UAC).", task_name)
-    # DSYNC-119: the seam seals + launches (or, already elevated, runs the op in process) and
+    # DSYNC-119: the seam seals + launches (or, already elevated, starts the direct child) and
     # cleans the DPAPI-sealed file the moment it exists in its own finally (security F2).
     try:
         run = run_elevated_op(payload)

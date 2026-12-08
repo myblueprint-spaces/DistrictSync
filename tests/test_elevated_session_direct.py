@@ -373,7 +373,11 @@ class TestTheResultChannel:
         run = windows.run_elevated_op({"op": "grant_current_user"})
         assert run.result == {"ok": False, "message": "The elevated request was not valid."}
 
-    @pytest.mark.parametrize("answer", [b"", b"not json\n", b"[1, 2]\n", b'{"ok": true' + b" " * 70000 + b"}\n"])
+    @pytest.mark.parametrize(
+        "answer",
+        [b"", b"not json\n", b"[1, 2]\n", b'{"ok": true' + b" " * 70000 + b"}\n"],
+        ids=["empty", "not-json", "not-an-object", "oversized"],
+    )
     def test_an_unreadable_answer_is_no_result(self, answer, calls, elevated):
         elevated.answer = answer
         run = windows.run_elevated_op({"op": "grant_current_user"})
@@ -934,13 +938,13 @@ class TestTheGranteeIsTheToken:
 
         monkeypatch.setattr(provisioning, "token_account", broken)
         with pytest.raises(provisioning.ProvisionRefused) as caught:
-            provisioning.setup_account()
+            provisioning.setup_account_from_token()
         assert caught.value.step is provisioning.ProvisionStep.PRINCIPAL
 
     def test_provisioning_never_reads_the_env_account(self):
         source = Path(provisioning.__file__).read_text(encoding="utf-8")
         assert "current_run_as_user" not in source
-        assert "USERNAME" not in source and "USERDOMAIN" not in source
+        assert "os.environ" not in source and "getenv" not in source and "getpass" not in source
         assert "token_account()" in source  # positive twin: the token is read
 
     def test_the_child_floor_compares_against_the_token(self, monkeypatch, tmp_path):

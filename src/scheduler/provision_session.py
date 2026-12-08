@@ -625,7 +625,8 @@ def _elevate_and_read(payload: dict[str, object], *, wants_check: bool) -> Provi
         if outcome.result is ElevationResult.LAUNCH_FAILED:
             return ProvisionAttempt(outcome=ProvisionOutcome.LAUNCH_FAILED)
         if outcome.result is ElevationResult.TIMEOUT:
-            # Post-consent, and the child is TERMINATED — it may have completed every step,
+            # Post-consent: the UAC child is terminated, the direct child (DSYNC-119) left to finish; either may
+            # have completed every step,
             # including the commit. Its own result file is not evidence of anything here
             # (``request_access`` makes the same refusal for the same reason), so the answer
             # is UNCONFIRMED and ``complete_handover``'s switch read settles it.
@@ -797,7 +798,7 @@ def request_access() -> GrantOutcome:
         if outcome.result is ElevationResult.LAUNCH_FAILED:
             return GrantOutcome.LAUNCH_FAILED
         if outcome.result is ElevationResult.TIMEOUT:
-            # Post-consent: the terminated child may have applied the ace. Unconfirmed is
+            # Post-consent: the child (terminated, or left to finish when direct) may have applied the ace. Unconfirmed is
             # the honest answer, and the caller's retry is idempotent (an additive ace).
             return GrantOutcome.UNCONFIRMED
 

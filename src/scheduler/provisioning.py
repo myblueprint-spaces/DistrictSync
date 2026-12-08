@@ -76,7 +76,6 @@ from pathlib import Path
 
 from src.config.app_config import decode_settings_bytes
 from src.scheduler import task_com
-from src.scheduler.windows import current_run_as_user
 from src.update import policy
 from src.utils import paths
 from src.utils.helpers import subprocess_no_window_flags, system_binary
@@ -310,6 +309,87 @@ def _account_sid(name: str) -> str:  # pragma: no cover - Windows-only ctypes
         return str(text.value)
     finally:
         kernel32.LocalFree(text)
+
+
+_TOKEN_QUERY = 0x0008
+_TOKEN_USER = 1  # TOKEN_INFORMATION_CLASS.TokenUser
+
+
+def token_account() -> str:  # pragma: no cover - Windows-only ctypes; exercised by the Windows read-back tests
+    """``DOMAIN\\name`` of the account in THIS process's token (DSYNC-119 review). Raises :class:`AccountLookupError`.
+
+    The elevated child's "this account" (the administrator running setup, the grantee of a current-user grant, the
+    SID kept out of every prune) is read from its own token: ``OpenProcessToken`` → ``GetTokenInformation(TokenUser)``
+    → ``LookupAccountSidW``. Never from ``%USERDOMAIN%\\%USERNAME%``, which a child inherits from whoever started it
+    (the direct child, DSYNC-119, inherits the parent's environment outright). No fallback: a token that cannot be read
+    is a refusal, never a guess.
+    """
+    if sys.platform != "win32":
+        raise AccountLookupError(None)
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)  # type: ignore[attr-defined]
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    advapi32.OpenProcessToken.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_void_p)]
+    advapi32.OpenProcessToken.restype = ctypes.c_bool
+    advapi32.GetTokenInformation.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.POINTER(ctypes.c_uint32),
+    ]
+    advapi32.GetTokenInformation.restype = ctypes.c_bool
+    advapi32.LookupAccountSidW.argtypes = [
+        ctypes.c_wchar_p,
+        ctypes.c_void_p,
+        ctypes.c_wchar_p,
+        ctypes.POINTER(ctypes.c_uint32),
+        ctypes.c_wchar_p,
+        ctypes.POINTER(ctypes.c_uint32),
+        ctypes.POINTER(ctypes.c_uint32),
+    ]
+    advapi32.LookupAccountSidW.restype = ctypes.c_bool
+
+    token = ctypes.c_void_p()
+    if not advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), _TOKEN_QUERY, ctypes.byref(token)):
+        raise AccountLookupError(ctypes.get_last_error())  # type: ignore[attr-defined]
+    try:
+        size = ctypes.c_uint32(0)
+        advapi32.GetTokenInformation(token, _TOKEN_USER, None, 0, ctypes.byref(size))  # sizes only; expected to fail
+        if size.value == 0:
+            raise AccountLookupError(ctypes.get_last_error())  # type: ignore[attr-defined]
+        info = ctypes.create_string_buffer(size.value)
+        if not advapi32.GetTokenInformation(token, _TOKEN_USER, info, size, ctypes.byref(size)):
+            raise AccountLookupError(ctypes.get_last_error())  # type: ignore[attr-defined]
+        sid = ctypes.cast(info, ctypes.POINTER(ctypes.c_void_p))[0]  # TOKEN_USER.User.Sid is the first field
+
+        name_size = ctypes.c_uint32(0)
+        domain_size = ctypes.c_uint32(0)
+        use = ctypes.c_uint32(0)
+        advapi32.LookupAccountSidW(
+            None, sid, None, ctypes.byref(name_size), None, ctypes.byref(domain_size), ctypes.byref(use)
+        )
+        if name_size.value == 0:
+            raise AccountLookupError(ctypes.get_last_error())  # type: ignore[attr-defined]
+        name = ctypes.create_unicode_buffer(name_size.value)
+        domain = ctypes.create_unicode_buffer(max(domain_size.value, 1))
+        if not advapi32.LookupAccountSidW(
+            None, sid, name, ctypes.byref(name_size), domain, ctypes.byref(domain_size), ctypes.byref(use)
+        ):
+            raise AccountLookupError(ctypes.get_last_error())  # type: ignore[attr-defined]
+    finally:
+        kernel32.CloseHandle(token)
+    return f"{domain.value}\\{name.value}" if domain.value else str(name.value)
+
+
+def setup_account_from_token() -> str:
+    """The elevated child's own account (:func:`token_account`), or the ``PRINCIPAL`` refusal when it cannot be read."""
+    try:
+        return token_account()
+    except (LookupError, OSError) as exc:
+        raise ProvisionRefused(ProvisionStep.PRINCIPAL) from exc
 
 
 #: The bound on ONE ``icacls`` call. Named (second review, LOW 3) because the elevated ``--migrate --apply`` op makes up
@@ -1105,7 +1185,7 @@ def apply_provision(payload: Mapping[str, object], *, register: Callable[[], Non
     root = _machine_root()
     source = _agreed_source(payload)  # 1b
 
-    setup_account = current_run_as_user()
+    setup_account = setup_account_from_token()
     setup_sid = _sid_for(setup_account)
     principal_account = _principal_account(payload, setup_account=setup_account)
     principal_sid = _sid_for(principal_account)
@@ -1305,7 +1385,7 @@ def apply_grant_current_user(payload: Mapping[str, object]) -> None:
     except paths.MachineScopeRefused as exc:
         raise ProvisionRefused(ProvisionStep.PRE_EXISTING) from exc
 
-    grantee = current_run_as_user()
+    grantee = setup_account_from_token()
     for subtree in PROTECTED_SUBTREES:
         target = root / subtree.relative
         if not target.exists():
@@ -1376,7 +1456,7 @@ def apply_prune_principal(payload: Mapping[str, object]) -> None:
         recorded = read_grant_ledger()
     except OSError as exc:
         raise ProvisionRefused(ProvisionStep.PRINCIPAL) from exc
-    admin_sid = _sid_for(current_run_as_user()).upper()
+    admin_sid = _sid_for(setup_account_from_token()).upper()
 
     if recorded is None:
         principal_sid = _sid_for(principal).upper()
@@ -1430,7 +1510,7 @@ def prune_retired_grants(payload: Mapping[str, object]) -> None:
         recorded = read_grant_ledger()
         if not recorded:
             return
-        setup_account = current_run_as_user()
+        setup_account = setup_account_from_token()
         admin_sid = _sid_for(setup_account).upper()
         keep = _sid_for(_principal_account(payload, setup_account=setup_account)).upper()
         retired = tuple(sid for sid in recorded if sid != keep)
@@ -1488,7 +1568,7 @@ def grant_principal(account: str, kind: task_com.PrincipalKind) -> bool:
     """
     root = _trusted_root()
     principal, principal_sid = _migrating_principal(account, kind)
-    setup_sid = _sid_for(current_run_as_user()).upper()
+    setup_sid = _sid_for(setup_account_from_token()).upper()
     if principal_sid in _UNPRUNABLE_SIDS or principal_sid == setup_sid:
         return False  # SYSTEM, Administrators or the administrator: their access is in the descriptor itself
     try:
@@ -1522,7 +1602,7 @@ def revoke_principal(account: str, kind: task_com.PrincipalKind) -> None:
     """
     root = _trusted_root()
     _principal, principal_sid = _migrating_principal(account, kind)
-    _take_back(root, principal_sid, admin_sid=_sid_for(current_run_as_user()).upper())
+    _take_back(root, principal_sid, admin_sid=_sid_for(setup_account_from_token()).upper())
 
 
 def _take_back(root: Path, principal_sid: str, *, admin_sid: str) -> None:
