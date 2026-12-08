@@ -209,7 +209,7 @@ class TestElevatedSpawnsADetachedChild:
         """The refuted design: no in-process dispatch, no daemon-thread worker in the seam."""
         assert not hasattr(elevated_apply, "run_in_process")
         tree = ast.parse(Path(windows.__file__).read_text(encoding="utf-8"))
-        seam = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "run_elevated_op")
+        seam = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_run_elevated_op")
         called = {
             (c.func.attr if isinstance(c.func, ast.Attribute) else getattr(c.func, "id", ""))
             for c in ast.walk(seam)
@@ -489,10 +489,10 @@ def _calls_named(name: str) -> list[str]:
 
 def test_only_the_seam_seals_a_request_or_launches_a_child():
     """The ONE place that decides direct vs UAC: no caller may seal or launch on its own any more."""
-    assert set(_calls_named("write_request")) == {"scheduler/windows.py:run_elevated_op"}
-    assert set(_calls_named("run_elevated_child")) == {"scheduler/windows.py:run_elevated_op"}
-    assert set(_calls_named("read_result")) == {"scheduler/windows.py:run_elevated_op"}
-    assert set(_calls_named("run_detached")) == {"scheduler/windows.py:run_elevated_op"}
+    assert set(_calls_named("write_request")) == {"scheduler/windows.py:_run_elevated_op"}
+    assert set(_calls_named("run_elevated_child")) == {"scheduler/windows.py:_run_elevated_op"}
+    assert set(_calls_named("read_result")) == {"scheduler/windows.py:_run_elevated_op"}
+    assert set(_calls_named("run_detached")) == {"scheduler/windows.py:_run_elevated_op"}
 
 
 def test_every_parent_side_caller_uses_the_seam():

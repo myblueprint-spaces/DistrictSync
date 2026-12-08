@@ -324,6 +324,19 @@ def token_account() -> str:  # pragma: no cover - Windows-only ctypes; exercised
     (the direct child, DSYNC-119, inherits the parent's environment outright). No fallback: a token that cannot be read
     is a refusal, never a guess.
     """
+    return _read_token_user(_sid_to_account)
+
+
+def token_sid() -> str:  # pragma: no cover - Windows-only ctypes; exercised by the Windows read-back tests
+    """The SID string (``S-1-5-21-…``) of the account in THIS process's token. Raises :class:`AccountLookupError`.
+
+    DSYNC-119 review 2 (L3): the per-user-install floor compares SIDs, because a name has several spellings.
+    """
+    return _read_token_user(_sid_to_string)
+
+
+def _read_token_user(read: Callable[[ctypes.c_void_p], str]) -> str:  # pragma: no cover - Windows-only ctypes
+    """Open THIS process's token, find its ``TokenUser`` SID and hand it to ``read``; the token is always closed."""
     if sys.platform != "win32":
         raise AccountLookupError(None)
 
@@ -341,16 +354,6 @@ def token_account() -> str:  # pragma: no cover - Windows-only ctypes; exercised
         ctypes.POINTER(ctypes.c_uint32),
     ]
     advapi32.GetTokenInformation.restype = ctypes.c_bool
-    advapi32.LookupAccountSidW.argtypes = [
-        ctypes.c_wchar_p,
-        ctypes.c_void_p,
-        ctypes.c_wchar_p,
-        ctypes.POINTER(ctypes.c_uint32),
-        ctypes.c_wchar_p,
-        ctypes.POINTER(ctypes.c_uint32),
-        ctypes.POINTER(ctypes.c_uint32),
-    ]
-    advapi32.LookupAccountSidW.restype = ctypes.c_bool
 
     token = ctypes.c_void_p()
     if not advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), _TOKEN_QUERY, ctypes.byref(token)):
@@ -363,25 +366,54 @@ def token_account() -> str:  # pragma: no cover - Windows-only ctypes; exercised
         info = ctypes.create_string_buffer(size.value)
         if not advapi32.GetTokenInformation(token, _TOKEN_USER, info, size, ctypes.byref(size)):
             raise AccountLookupError(ctypes.get_last_error())  # type: ignore[attr-defined]
-        sid = ctypes.cast(info, ctypes.POINTER(ctypes.c_void_p))[0]  # TOKEN_USER.User.Sid is the first field
-
-        name_size = ctypes.c_uint32(0)
-        domain_size = ctypes.c_uint32(0)
-        use = ctypes.c_uint32(0)
-        advapi32.LookupAccountSidW(
-            None, sid, None, ctypes.byref(name_size), None, ctypes.byref(domain_size), ctypes.byref(use)
-        )
-        if name_size.value == 0:
-            raise AccountLookupError(ctypes.get_last_error())  # type: ignore[attr-defined]
-        name = ctypes.create_unicode_buffer(name_size.value)
-        domain = ctypes.create_unicode_buffer(max(domain_size.value, 1))
-        if not advapi32.LookupAccountSidW(
-            None, sid, name, ctypes.byref(name_size), domain, ctypes.byref(domain_size), ctypes.byref(use)
-        ):
-            raise AccountLookupError(ctypes.get_last_error())  # type: ignore[attr-defined]
+        sid = ctypes.c_void_p(ctypes.cast(info, ctypes.POINTER(ctypes.c_void_p))[0])  # TOKEN_USER.User.Sid comes first
+        return read(sid)
     finally:
         kernel32.CloseHandle(token)
+
+
+def _sid_to_account(sid: ctypes.c_void_p) -> str:  # pragma: no cover - Windows-only ctypes
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)  # type: ignore[attr-defined]
+    advapi32.LookupAccountSidW.argtypes = [
+        ctypes.c_wchar_p,
+        ctypes.c_void_p,
+        ctypes.c_wchar_p,
+        ctypes.POINTER(ctypes.c_uint32),
+        ctypes.c_wchar_p,
+        ctypes.POINTER(ctypes.c_uint32),
+        ctypes.POINTER(ctypes.c_uint32),
+    ]
+    advapi32.LookupAccountSidW.restype = ctypes.c_bool
+    name_size = ctypes.c_uint32(0)
+    domain_size = ctypes.c_uint32(0)
+    use = ctypes.c_uint32(0)
+    advapi32.LookupAccountSidW(
+        None, sid, None, ctypes.byref(name_size), None, ctypes.byref(domain_size), ctypes.byref(use)
+    )
+    if name_size.value == 0:
+        raise AccountLookupError(ctypes.get_last_error())  # type: ignore[attr-defined]
+    name = ctypes.create_unicode_buffer(name_size.value)
+    domain = ctypes.create_unicode_buffer(max(domain_size.value, 1))
+    if not advapi32.LookupAccountSidW(
+        None, sid, name, ctypes.byref(name_size), domain, ctypes.byref(domain_size), ctypes.byref(use)
+    ):
+        raise AccountLookupError(ctypes.get_last_error())  # type: ignore[attr-defined]
     return f"{domain.value}\\{name.value}" if domain.value else str(name.value)
+
+
+def _sid_to_string(sid: ctypes.c_void_p) -> str:  # pragma: no cover - Windows-only ctypes
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)  # type: ignore[attr-defined]
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    advapi32.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_wchar_p)]
+    advapi32.ConvertSidToStringSidW.restype = ctypes.c_bool
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    text = ctypes.c_wchar_p()
+    if not advapi32.ConvertSidToStringSidW(sid, ctypes.byref(text)):
+        raise AccountLookupError(ctypes.get_last_error())  # type: ignore[attr-defined]
+    try:
+        return str(text.value)
+    finally:
+        kernel32.LocalFree(ctypes.cast(text, ctypes.c_void_p))
 
 
 def setup_account_from_token() -> str:

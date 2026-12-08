@@ -439,6 +439,10 @@ _NEVER_REACHES: dict[str, str] = {
     "windows._MSG_REMOVAL_TIMED_OUT": (
         "falls through _apply_unregister's checks to interpret_unregister's fixed generic copy."
     ),
+    "elevated_apply._MSG_OP_BUSY": (
+        "DSYNC-119 review 2: windows.run_elevated_op turns this child refusal into ElevationResult.BUSY by exact "
+        "equality before any caller sees the result; callers then produce windows._MSG_OP_BUSY, which IS classified."
+    ),
     "windows._MSG_NOT_WINDOWS": ("only populates ScheduleReadback.error, outside the classifier's three call sites."),
 }
 

@@ -412,6 +412,12 @@ class ProvisionOutcome(StrEnum):
     # PowerShell or SSH: a network logon has no credentials to seal with). Nothing was launched; the
     # copy says to run DistrictSync from an elevated session (``elevation.ELEVATED_SHELL_ADVICE``).
     NEEDS_ELEVATED_SHELL = "needs_elevated_shell"
+    # DSYNC-119 review 2 (M1): another elevated DistrictSync change holds the lock, so this one never started.
+    BUSY = "busy"
+    # DSYNC-119 review 2 (M1): the DIRECT child (an already-elevated session) outran the wait and was left to finish;
+    # "check again in a few minutes", never "run it again" (a retry would race it). The UAC path's timeout stays
+    # UNCONFIRMED (that child is terminated).
+    STILL_RUNNING = "still_running"
 
 
 def _lookup_outcome(winerror: int | None) -> ProvisionOutcome:
@@ -620,6 +626,8 @@ def _elevate_and_read(payload: dict[str, object], *, wants_check: bool) -> Provi
 
         if outcome.result is ElevationResult.SEAL_UNAVAILABLE:
             return ProvisionAttempt(outcome=ProvisionOutcome.NEEDS_ELEVATED_SHELL)
+        if outcome.result is ElevationResult.BUSY:
+            return ProvisionAttempt(outcome=ProvisionOutcome.BUSY)
         if outcome.result is ElevationResult.DECLINED:
             return ProvisionAttempt(outcome=ProvisionOutcome.DECLINED)
         if outcome.result is ElevationResult.LAUNCH_FAILED:
@@ -629,8 +637,10 @@ def _elevate_and_read(payload: dict[str, object], *, wants_check: bool) -> Provi
             # have completed every step,
             # including the commit. Its own result file is not evidence of anything here
             # (``request_access`` makes the same refusal for the same reason), so the answer
-            # is UNCONFIRMED and ``complete_handover``'s switch read settles it.
-            return ProvisionAttempt(outcome=ProvisionOutcome.UNCONFIRMED)
+            # is UNCONFIRMED and ``complete_handover``'s switch read settles it. A direct child is still running.
+            return ProvisionAttempt(
+                outcome=ProvisionOutcome.STILL_RUNNING if run.direct else ProvisionOutcome.UNCONFIRMED
+            )
 
         result = run.result
         if result is None:
@@ -769,6 +779,8 @@ class GrantOutcome(StrEnum):
     LAUNCH_FAILED = "launch_failed"  # Windows would not show the prompt at all
     UNAVAILABLE = "unavailable"  # the handshake could not even be built (or not Windows)
     NEEDS_ELEVATED_SHELL = "needs_elevated_shell"  # DSYNC-119: not elevated and the request could not be sealed
+    BUSY = "busy"  # DSYNC-119 review 2: another elevated change holds the lock; this one never started
+    STILL_RUNNING = "still_running"  # DSYNC-119 review 2: the direct child outran the wait and was left to finish
 
 
 def request_access() -> GrantOutcome:
@@ -793,14 +805,16 @@ def request_access() -> GrantOutcome:
 
         if outcome.result is ElevationResult.SEAL_UNAVAILABLE:
             return GrantOutcome.NEEDS_ELEVATED_SHELL
+        if outcome.result is ElevationResult.BUSY:
+            return GrantOutcome.BUSY
         if outcome.result is ElevationResult.DECLINED:
             return GrantOutcome.DECLINED
         if outcome.result is ElevationResult.LAUNCH_FAILED:
             return GrantOutcome.LAUNCH_FAILED
         if outcome.result is ElevationResult.TIMEOUT:
             # Post-consent: the child (terminated, or left to finish when direct) may have applied the ace. Unconfirmed is
-            # the honest answer, and the caller's retry is idempotent (an additive ace).
-            return GrantOutcome.UNCONFIRMED
+            # the honest answer, and the caller's retry is idempotent (an additive ace). A direct child is still running.
+            return GrantOutcome.STILL_RUNNING if run.direct else GrantOutcome.UNCONFIRMED
 
         result = run.result
         if result is None:
@@ -939,6 +953,8 @@ def request_removal_with_revoke(task_name: str, *, user: str, kind: PrincipalKin
                 windows._fail(task_name, windows._MSG_ELEVATED_SHELL_REQUIRED, verb="remove"),
                 RevokeOutcome.NOT_REVOKED,
             )
+        if outcome.result is ElevationResult.BUSY:
+            return _removal(windows._fail(task_name, windows._MSG_OP_BUSY, verb="remove"), RevokeOutcome.NOT_REVOKED)
         if outcome.result is ElevationResult.DECLINED:
             return _removal(
                 windows._fail(task_name, windows._MSG_UAC_DECLINED, verb="remove"), RevokeOutcome.NOT_REVOKED
@@ -948,7 +964,8 @@ def request_removal_with_revoke(task_name: str, *, user: str, kind: PrincipalKin
                 windows._fail(task_name, windows._MSG_ELEVATION_LAUNCH_FAILED, verb="remove"), RevokeOutcome.NOT_REVOKED
             )
         if outcome.result is ElevationResult.TIMEOUT:
-            return _removal(_confirm(task_name), RevokeOutcome.NOT_REVOKED)
+            unconfirmed = windows._timeout_message(run, uac=windows._MSG_ELEVATION_REMOVE_UNCONFIRMED)
+            return _removal(_confirm(task_name, on_unconfirmed=unconfirmed), RevokeOutcome.NOT_REVOKED)
 
         result = run.result
         if result is None:
@@ -993,10 +1010,12 @@ def request_removal_with_revoke(task_name: str, *, user: str, kind: PrincipalKin
         return RemovalAttempt(ok=False, message="", revoke=RevokeOutcome.FALL_BACK)
 
 
-def _confirm(task_name: str) -> tuple[bool, str]:
+def _confirm(task_name: str, *, on_unconfirmed: str | None = None) -> tuple[bool, str]:
     """The elevated remove's own read-back confirmation — the SAME function ``delete_task_elevated`` uses."""
     return windows._confirm_removal(
-        task_name, on_unconfirmed=windows._MSG_ELEVATION_REMOVE_UNCONFIRMED, path_label="Elevated removal"
+        task_name,
+        on_unconfirmed=on_unconfirmed or windows._MSG_ELEVATION_REMOVE_UNCONFIRMED,
+        path_label="Elevated removal",
     )
 
 

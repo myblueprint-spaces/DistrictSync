@@ -95,12 +95,16 @@ _MSG_REQUEST_INVALID = "The elevated request was not valid."
 _MSG_REQUEST_MISSING = "The elevated request was missing."
 _MSG_REQUEST_UNREADABLE = "The elevated request could not be read."
 _MSG_CHILD_FLOOR = "The schedule change failed in the elevated step."
+# DSYNC-119 review 2 (M1): another elevated op holds ``elevation.OP_MUTEX_NAME``; this op never started. The parent's
+# seam (``windows.run_elevated_op``) turns it into ``ElevationResult.BUSY`` by exact equality.
+_MSG_OP_BUSY = "A previous DistrictSync change is still running."
 
 CHILD_REFUSALS: tuple[str, ...] = (
     _MSG_REQUEST_INVALID,
     _MSG_REQUEST_MISSING,
     _MSG_REQUEST_UNREADABLE,
     _MSG_CHILD_FLOOR,
+    _MSG_OP_BUSY,
 )
 
 
@@ -207,7 +211,7 @@ def _apply(req_path: Path, res_path: Path) -> int:
         _write_result(res_path, False, _MSG_REQUEST_UNREADABLE)
         return 0
 
-    _dispatch(payload, res_path)
+    _dispatch_locked(payload, res_path)
     return 0
 
 
@@ -232,7 +236,7 @@ def _apply_from_stdin() -> int:
             if payload is None:
                 _write_result(sink, False, _MSG_REQUEST_UNREADABLE)
             else:
-                _dispatch(payload, sink)
+                _dispatch_locked(payload, sink)
     except Exception:  # noqa: BLE001 - the child floor: a written refusal beats a traceback
         _write_result(sink, False, _MSG_CHILD_FLOOR)
     if sink.value is None:
@@ -293,6 +297,21 @@ def _emit_result(fd: int | None, value: dict[str, object]) -> None:  # pragma: n
             data = data[written:]
     with contextlib.suppress(OSError):
         os.close(fd)
+
+
+def _dispatch_locked(payload: dict[str, object], res_path: Path | _MemoryResult) -> None:
+    """:func:`_dispatch` with ``elevation.OP_MUTEX_NAME`` held for its whole length (DSYNC-119 review 2, M1).
+
+    Both launches come through here, AFTER the request is read and parsed (a refusal before that takes no lock). When
+    another op holds the mutex this op never starts: it writes ``_MSG_OP_BUSY`` and changes nothing.
+    """
+    from src.scheduler import elevation
+
+    with elevation.op_lock() as held:
+        if not held:
+            _write_result(res_path, False, _MSG_OP_BUSY)
+            return
+        _dispatch(payload, res_path)
 
 
 def _dispatch(payload: dict[str, object], res_path: Path | _MemoryResult) -> None:
@@ -486,17 +505,19 @@ def _refuse_per_user_install(kind: object, user: str, exe: str) -> None:
     """Plan 0055 G0, the privileged half's own floor: a per-user installed copy cannot run as another account.
 
     Raises ``ValueError`` (``_apply`` maps it to ``_MSG_REQUEST_INVALID``); the parent's own checks refuse first.
-    "This account" is the account in THIS process's token (``provisioning.token_account``, DSYNC-119 review), never
-    ``%USERDOMAIN%\\%USERNAME%``, which a child inherits from its parent's environment. A token that cannot be read
-    counts as foreign, so the floor fails closed. Imported lazily: ``windows`` imports this module at module level.
+    "This account" is the SID in THIS process's token (``provisioning.token_sid``, DSYNC-119 review), compared with
+    the SID ``user`` resolves to (review 2, L3) — never a name, which has several spellings (``DOMAIN\\name``, a UPN,
+    a renamed account), and never ``%USERDOMAIN%\\%USERNAME%``, which a child inherits from its parent's environment.
+    A token or an account that cannot be resolved counts as foreign, so the floor fails closed. Imported lazily:
+    ``windows`` imports this module at module level.
     """
     from src.scheduler import provisioning, task_com
 
     try:
-        me = provisioning.token_account()
+        same = provisioning.token_sid().upper() == provisioning.account_sid(user).upper()
     except (LookupError, OSError):
-        me = ""
-    foreign = kind is task_com.PrincipalKind.MANAGED_SERVICE_ACCOUNT or not me or user.casefold() != me.casefold()
+        same = False
+    foreign = kind is task_com.PrincipalKind.MANAGED_SERVICE_ACCOUNT or not same
     if foreign and task_com.runs_from_per_user_install(exe):
         raise ValueError("a per-user installed copy cannot run as another account")
 

@@ -308,8 +308,12 @@ def provision_failure_line(attempt: provision_session.ProvisionAttempt) -> str:
     elevated) gets the advice itself rather than an enum value, because the fix is in how DistrictSync is started.
     """
     from src.scheduler import provision_session
-    from src.scheduler.elevation import ELEVATED_SHELL_ADVICE
+    from src.scheduler.elevation import ELEVATED_SHELL_ADVICE, OP_BUSY_ADVICE, STILL_RUNNING_ADVICE
 
+    if attempt.outcome is provision_session.ProvisionOutcome.BUSY:
+        return f"The nightly was not scheduled: {OP_BUSY_ADVICE}"
+    if attempt.outcome is provision_session.ProvisionOutcome.STILL_RUNNING:
+        return f"Scheduling the nightly did not finish in the time allowed. {STILL_RUNNING_ADVICE}"
     if attempt.outcome is provision_session.ProvisionOutcome.NEEDS_ELEVATED_SHELL:
         return (
             "The nightly was not scheduled: this session cannot show the Windows permission prompt, so nothing was "

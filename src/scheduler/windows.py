@@ -114,6 +114,7 @@ from pathlib import Path, PureWindowsPath
 # elevation.py's ShellExecuteExW, not subprocess). Pinned by the transport-absence
 # tests in tests/test_schedulers.py.
 from src.scheduler import elevation, schedule_check, task_com
+from src.scheduler.elevated_apply import _MSG_OP_BUSY as _CHILD_OP_BUSY
 from src.scheduler.elevated_apply import DIFFERENT_ACCOUNT_SENTINEL as _DIFFERENT_ACCOUNT_SENTINEL
 from src.scheduler.elevation import ElevationOutcome, ElevationResult
 from src.scheduler.messages import SECRET_SENTINEL_PREFIX
@@ -166,6 +167,11 @@ _MSG_ELEVATED_SHELL_REQUIRED = (
     "This session cannot hand the change to the Windows permission prompt, so nothing was changed. "
     + elevation.ELEVATED_SHELL_ADVICE
 )
+# DSYNC-119 review 2 (M1): another elevated op holds the lock, so nothing was started; and a DIRECT child that outran
+# the wait (it is left to finish, so "unconfirmed" would invite a retry that races it). The ONE spellings live in
+# ``elevation``; these names are what ``setup_errors`` keys on by exact equality.
+_MSG_OP_BUSY = elevation.OP_BUSY_ADVICE
+_MSG_STILL_RUNNING = elevation.STILL_RUNNING_ADVICE
 
 # A PRE-FLIGHT refusal, not an elevation outcome (plan 0046 A1): an explicit run-as
 # account that is NOT the account running setup can only be registered WITH its
@@ -784,12 +790,36 @@ class ElevatedRun:
 
     ``outcome`` is the bounded :class:`ElevationOutcome` every caller already maps; ``result`` is the child's
     ``{ok, message, ...}`` dict (``None`` = no readable result, exactly what ``read_result`` returns). ``direct``
-    is diagnostic only: no caller branches on it, so the two paths report identically.
+    says which path ran; callers branch on it ONLY for a ``TIMEOUT`` (review 2, M1): the UAC child was terminated
+    (unconfirmed), the direct child was left to finish (still running). ``broke_away`` is ``False`` only when the
+    direct child had to stay in the session's job (M2).
     """
 
     outcome: ElevationOutcome
     result: dict[str, object] | None = None
     direct: bool = False
+    broke_away: bool = True
+
+
+#: Review 2 (M2): set when a direct child had to stay in the session's job; the command line prints the notice once.
+_in_job_pending = False
+
+
+def _remember_in_job() -> None:
+    global _in_job_pending
+    _in_job_pending = True
+
+
+def take_in_job_notice() -> str | None:
+    """The keep-the-session-open line, ONCE, if a direct child since the last call had to stay in the job (M2).
+
+    A run-scoped note rather than a field threaded through every caller's return type: the four elevating commands
+    (``--machine-setup``, ``--schedule-register``, ``--schedule-remove``, ``--migrate --apply``) print it after their
+    own result, from ``main._print_in_job_notice``.
+    """
+    global _in_job_pending
+    pending, _in_job_pending = _in_job_pending, False
+    return elevation.IN_JOB_NOTICE if pending else None
 
 
 def runs_ops_directly() -> bool:
@@ -841,15 +871,35 @@ def run_elevated_op(payload: dict[str, object], *, timeout_s: float | None = Non
       ``SEAL_UNAVAILABLE``, never launched. Any other handshake failure still RAISES ``OSError`` /
       ``RuntimeError`` / ``ValueError``, which every caller already catches as "could not start".
 
+    **One op at a time (review 2, M1).** Before anything is sealed, prompted or spawned, a held
+    ``elevation.OP_MUTEX_NAME`` (another op's child is still running) is ``BUSY``, and a child that itself found the
+    mutex held (the two checks can race) comes back ``BUSY`` too; every caller says "wait, then check again".
+
     ``timeout_s`` ``None`` keeps :data:`_ELEV_TIMEOUT_S`, on both paths. The handshake files are always cleaned up here.
     """
+    if elevation.op_in_progress():
+        logger.warning("Another DistrictSync change is still running; this one was not started.")
+        return ElevatedRun(ElevationOutcome(ElevationResult.BUSY), direct=runs_ops_directly())
+    run = _run_elevated_op(payload, timeout_s=timeout_s)
+    if run.result is not None and run.result.get("ok") is False and run.result.get("message") == _CHILD_OP_BUSY:
+        logger.warning("Another DistrictSync change was still running; this one did not start.")
+        return ElevatedRun(ElevationOutcome(ElevationResult.BUSY), direct=run.direct, broke_away=run.broke_away)
+    return run
+
+
+def _run_elevated_op(payload: dict[str, object], *, timeout_s: float | None) -> ElevatedRun:
     budget = _ELEV_TIMEOUT_S if timeout_s is None else timeout_s
     if runs_ops_directly():
         logger.info("This session is already elevated; making the change in a separate process (no permission prompt).")
         detached = elevation.run_detached(direct_child_argv(), json.dumps(payload).encode("utf-8"), timeout_s=budget)
+        started = detached.outcome.result is not ElevationResult.LAUNCH_FAILED
+        if started and not detached.broke_away:
+            _remember_in_job()
         if detached.outcome.result is not ElevationResult.COMPLETED:
-            return ElevatedRun(detached.outcome, direct=True)
-        return ElevatedRun(detached.outcome, elevation.parse_result(detached.output), direct=True)
+            return ElevatedRun(detached.outcome, direct=True, broke_away=detached.broke_away)
+        return ElevatedRun(
+            detached.outcome, elevation.parse_result(detached.output), direct=True, broke_away=detached.broke_away
+        )
 
     req_path: Path | None = None
     res_path: Path | None = None
@@ -874,8 +924,13 @@ def run_elevated_op(payload: dict[str, object], *, timeout_s: float | None = Non
         _cleanup_handshake(req_path, res_path)
 
 
+def _timeout_message(run: ElevatedRun, *, uac: str) -> str:
+    """What an unconfirmed TIMEOUT says (review 2, M1): the direct child is still running, the UAC child was stopped."""
+    return _MSG_STILL_RUNNING if run.direct else uac
+
+
 def _map_pre_consent_failure(outcome: ElevationOutcome) -> str | None:
-    """Map a DECLINED / LAUNCH_FAILED / SEAL_UNAVAILABLE outcome to its canonical message, else None.
+    """Map a DECLINED / LAUNCH_FAILED / SEAL_UNAVAILABLE / BUSY outcome to its canonical message, else None.
 
     Deliberately does NOT handle TIMEOUT: a timeout is only reachable AFTER UAC consent, so
     the child (terminated on the UAC path, left to finish on the direct path, DSYNC-119) may already have
@@ -888,6 +943,8 @@ def _map_pre_consent_failure(outcome: ElevationOutcome) -> str | None:
         return _MSG_ELEVATION_LAUNCH_FAILED
     if outcome.result is ElevationResult.SEAL_UNAVAILABLE:
         return _MSG_ELEVATED_SHELL_REQUIRED
+    if outcome.result is ElevationResult.BUSY:
+        return _MSG_OP_BUSY
     return None
 
 
@@ -1083,7 +1140,7 @@ def _register_elevated(
             logger.warning("Elevated registration of '%s' timed out; confirming via read-back.", task_name)
             return _confirm_registration(
                 task_name,
-                on_unconfirmed=_MSG_ELEVATION_TIMEOUT,
+                on_unconfirmed=_timeout_message(run, uac=_MSG_ELEVATION_TIMEOUT),
                 path_label="Elevated registration",
                 requested_user=user,
                 requested_kind=kind,
@@ -1158,7 +1215,9 @@ def delete_task_elevated(task_name: str) -> tuple[bool, str]:
             return _fail(task_name, fail, verb="remove")
         if outcome.result is ElevationResult.TIMEOUT:
             return _confirm_removal(
-                task_name, on_unconfirmed=_MSG_ELEVATION_REMOVE_UNCONFIRMED, path_label="Elevated removal"
+                task_name,
+                on_unconfirmed=_timeout_message(run, uac=_MSG_ELEVATION_REMOVE_UNCONFIRMED),
+                path_label="Elevated removal",
             )
 
         result = run.result

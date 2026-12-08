@@ -278,8 +278,9 @@ class TestMessageInjectivity:
         transport category is _MSG_ELEVATED_ACCESS_DENIED, added with its classifier branch at
         plan 0047 A2, the 13th is _MSG_INSTALL_NOT_SHAREABLE, added with its classifier branch at
         plan 0055 G0, and the 8th engine canonical is MSG_ACCOUNT_NOT_RECOGNIZED, added with the
-        measured 0x80070534 row at plan 0046 B)."""
-        assert len(self._producible()) == 25
+        measured 0x80070534 row at plan 0046 B). DSYNC-119 added four: windows._MSG_ELEVATED_SHELL_REQUIRED,
+        windows._MSG_OP_BUSY, windows._MSG_STILL_RUNNING and the child refusal elevated_apply._MSG_OP_BUSY)."""
+        assert len(self._producible()) == 29
 
     def test_every_table_value_is_a_named_constant(self):
         produced = self._producible()

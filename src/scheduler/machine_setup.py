@@ -16,7 +16,7 @@ import logging
 import sys
 from dataclasses import dataclass
 
-from src.scheduler.elevation import ELEVATED_SHELL_ADVICE
+from src.scheduler.elevation import ELEVATED_SHELL_ADVICE, OP_BUSY_ADVICE, STILL_RUNNING_ADVICE
 from src.update import policy
 
 logger = logging.getLogger(__name__)
@@ -39,6 +39,10 @@ MACHINE_SETUP_COPY: dict[str, str] = {
     "needs_elevated_shell": (
         "This session cannot show the Windows permission prompt, so nothing was changed. " + ELEVATED_SHELL_ADVICE
     ),
+    # DSYNC-119 review 2 (M1): another elevated change holds the lock (nothing started), and a direct child that
+    # outran the wait (it was left to finish).
+    "busy": OP_BUSY_ADVICE,
+    "still_running": STILL_RUNNING_ADVICE,
 }
 #: What a committed but unusable shared folder means (the child committed against a folder the app refuses).
 MACHINE_SETUP_REFUSED_FOLDER = (
@@ -47,7 +51,7 @@ MACHINE_SETUP_REFUSED_FOLDER = (
 )
 #: Outcomes in which the elevated step never ran, so nothing was changed.
 MACHINE_SETUP_NOT_RUN = frozenset(
-    {"declined", "launch_failed", "different_account", "unavailable", "needs_elevated_shell"}
+    {"declined", "launch_failed", "different_account", "unavailable", "needs_elevated_shell", "busy"}
 )
 PER_USER_COPY_REFUSED = (
     "Error: this copy is installed for one Windows account only, so it cannot be set up for the whole computer. "
@@ -150,7 +154,7 @@ def run(update_mode: str) -> MachineSetupResult:
         return MachineSetupResult(1, (*lines, NOT_HANDED_OVER), False)
     # The switch is on. Whether THIS run did anything is the child's answer, never the switch's: on a computer that was
     # already set up (a re-run to change the update mode) a declined prompt still leaves the switch on.
-    if outcome == "provisioned" or (outcome == "unconfirmed" and before is False):
+    if outcome == "provisioned" or (outcome in ("unconfirmed", "still_running") and before is False):
         # (unconfirmed + provably off before and on now: the mode is written before the switch)
         return MachineSetupResult(0, (*lines, MACHINE_SETUP_DONE, f"Automatic updates: {mode}."), True)
     if outcome in MACHINE_SETUP_NOT_RUN:

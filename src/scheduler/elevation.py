@@ -62,6 +62,7 @@ Windows-only, UAC-free test.
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import json
 import logging
@@ -69,10 +70,13 @@ import os
 import secrets
 import subprocess  # nosec B404 - icacls (owner-only DACL) is a trusted System32 binary
 import sys
+import threading
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from typing import IO
 
 from src.utils import paths
 from src.utils.dpapi import CRYPTPROTECT_UI_FORBIDDEN, dpapi_call
@@ -113,6 +117,9 @@ class ElevationResult(Enum):
     # network-logon class over SSH): the logon carries no credentials to unlock the user's DPAPI master key. Only
     # ever reported by the NON-elevated path; an elevated session never seals (``windows.run_elevated_op``).
     SEAL_UNAVAILABLE = "seal_unavailable"
+    # DSYNC-119 review 2 (M1): another elevated op holds :data:`OP_MUTEX_NAME`, so nothing was started (or the child
+    # found it held and refused before its op). Both paths; nothing changed.
+    BUSY = "busy"
 
 
 #: DSYNC-119: the ONE spelling of what to do when this session cannot hand a change to the permission prompt.
@@ -121,6 +128,105 @@ ELEVATED_SHELL_ADVICE = (
     "Run DistrictSync.exe from an elevated (administrator) PowerShell or command prompt; "
     "over remote PowerShell or SSH, connect as an administrator."
 )
+#: DSYNC-119 review 2 (M1): the ONE spelling for "another change holds the lock" (``ElevationResult.BUSY``).
+OP_BUSY_ADVICE = "A previous DistrictSync change is still running; wait for it to finish, then check again."
+#: DSYNC-119 review 2 (M1): the ONE spelling for a DIRECT child that outran the wait. It was left to finish, so the
+#: honest advice is to look again later, never to put anything back or to run the change again.
+STILL_RUNNING_ADVICE = "The change is still running; check again in a few minutes."
+#: DSYNC-119 review 2 (M2): what the command line adds when the direct child had to stay in the session's job.
+IN_JOB_NOTICE = "Keep this remote session open until the command finishes; closing it can stop the change halfway."
+
+#: DSYNC-119 review 2 (M1): ONE elevated op at a time, on this computer. The child holds this mutex across its op
+#: (:func:`op_lock`); the parent will not start another op while it is held (:func:`op_in_progress`). ``Global\\`` so a
+#: change started from another session (an RDP console beside a WinRM shell) is seen too.
+OP_MUTEX_NAME = "Global\\DistrictSync.ElevatedOp"
+_SYNCHRONIZE = 0x00100000
+_MUTEX_MODIFY_STATE = 0x0001
+_WAIT_OBJECT_0 = 0x00000000
+_WAIT_ABANDONED = 0x00000080
+_ERROR_FILE_NOT_FOUND = 2
+#: How long the child waits for the mutex: long enough to ride out the parent's own probe (it holds the mutex for an
+#: instant), short enough that a genuinely running op is refused rather than queued.
+_OP_LOCK_WAIT_MS = 2000
+
+
+def _probe_op_mutex() -> bool:  # pragma: no cover - Windows-only ctypes
+    """``True`` when another op holds the mutex: open it (never create it), try it without waiting, let it go."""
+    kernel32 = _kernel32()
+    kernel32.OpenMutexW.argtypes = [ctypes.c_uint32, ctypes.c_bool, ctypes.c_wchar_p]
+    kernel32.OpenMutexW.restype = ctypes.c_void_p
+    kernel32.ReleaseMutex.argtypes = [ctypes.c_void_p]
+    handle = kernel32.OpenMutexW(_SYNCHRONIZE | _MUTEX_MODIFY_STATE, False, OP_MUTEX_NAME)
+    if not handle:
+        # No such mutex: nothing is running. Any other refusal (access denied: an elevated child created it and this
+        # parent is not elevated) means it EXISTS, and it only exists while an op holds it.
+        return ctypes.get_last_error() != _ERROR_FILE_NOT_FOUND  # type: ignore[attr-defined]
+    try:
+        wait = _wait_for_process(handle, 0)
+        if wait in (_WAIT_OBJECT_0, _WAIT_ABANDONED):
+            kernel32.ReleaseMutex(ctypes.c_void_p(handle))
+            return False
+        return True
+    finally:
+        _close_handle(handle)
+
+
+def op_in_progress() -> bool:
+    """Whether another elevated DistrictSync op is running on this computer (DSYNC-119 review 2, M1). Never raises.
+
+    Read by ``windows.run_elevated_op`` before it seals, prompts or spawns anything. Fails OPEN (``False``) when the
+    probe itself fails: the child's own :func:`op_lock` is the backstop, and a broken probe must not block every change.
+    """
+    if sys.platform != "win32":
+        return False
+    try:
+        return _probe_op_mutex()
+    except Exception:  # noqa: BLE001 - total by contract; the child's lock still serialises the ops
+        return False
+
+
+@contextlib.contextmanager
+def op_lock() -> Iterator[bool]:
+    """Hold :data:`OP_MUTEX_NAME` for the child's op: yields ``True`` when held, ``False`` when another op holds it.
+
+    Used by ``elevated_apply`` around ``_dispatch`` on both launches. The mutex is released and closed on the way out,
+    and Windows abandons it if the child dies holding it (the next op then acquires it normally). When the mutex cannot
+    be created at all (no Windows, or the API failed) it yields ``True``: the op runs exactly as it did before the lock
+    existed, rather than every change being refused.
+    """
+    if sys.platform != "win32":
+        yield True
+        return
+    handle = _create_op_mutex()
+    if not handle:
+        yield True
+        return
+    try:
+        wait = _wait_for_process(handle, _OP_LOCK_WAIT_MS)
+        held = wait in (_WAIT_OBJECT_0, _WAIT_ABANDONED)
+        try:
+            yield held
+        finally:
+            if held:
+                _release_mutex(handle)
+    finally:
+        _close_handle(handle)
+
+
+def _create_op_mutex() -> int:  # pragma: no cover - Windows-only ctypes
+    try:
+        kernel32 = _kernel32()
+        kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+        kernel32.CreateMutexW.restype = ctypes.c_void_p
+        return int(kernel32.CreateMutexW(None, False, OP_MUTEX_NAME) or 0)
+    except Exception:  # noqa: BLE001 - no mutex: the op runs unserialised, as it did before the lock
+        return 0
+
+
+def _release_mutex(handle: int) -> None:  # pragma: no cover - Windows-only ctypes
+    kernel32 = _kernel32()
+    kernel32.ReleaseMutex.argtypes = [ctypes.c_void_p]
+    kernel32.ReleaseMutex(ctypes.c_void_p(handle))
 
 
 #: DSYNC-119 review: the DPAPI ``CryptProtectData`` errors that mean "this LOGON has no credentials to seal with" (a
@@ -139,8 +245,12 @@ class SealUnavailable(OSError):
     """
 
     def __init__(self, code: int) -> None:
+        from src.scheduler.task_com import format_hresult  # the ONE hex spelling; lazy: task_com is heavier
+
         self.code = code
-        super().__init__(f"The elevation request could not be protected for this Windows logon (0x{code:08X}).")
+        super().__init__(
+            f"The elevation request could not be protected for this Windows logon ({format_hresult(code)})."
+        )
 
 
 #: The child is started by CreateProcess with these flags when the session is ALREADY elevated (DSYNC-119 review).
@@ -276,10 +386,14 @@ def write_request(payload: dict[str, object]) -> Path:
         # DSYNC-119: the Windows error number is logged (never the payload, which may carry a password), and ONLY
         # the measured network-logon class is typed as SealUnavailable, so the seam says "use an elevated shell"
         # for that and nothing else. Any other DPAPI failure propagates as the plain OSError it was.
+        from src.scheduler.task_com import format_hresult  # the ONE hex spelling ("n/a" when there is no code)
+
         code = getattr(exc, "code", None)
         unsigned = None if code is None else int(code) & 0xFFFFFFFF
-        shown = "unknown" if unsigned is None else f"0x{unsigned:08X}"
-        logger.error("The elevation request could not be protected for the permission prompt (DPAPI error %s).", shown)
+        logger.error(
+            "The elevation request could not be protected for the permission prompt (DPAPI error %s).",
+            format_hresult(unsigned),
+        )
         if unsigned in SEAL_NETWORK_LOGON_CODES:
             raise SealUnavailable(unsigned) from exc
         raise
@@ -505,7 +619,31 @@ class DetachedRun:
 
     outcome: ElevationOutcome
     output: bytes | None = None
-    broke_away: bool = False
+    #: ``False`` only when the child was started INSIDE the session's job (review 2, M2): then ending the remote
+    #: session can still end the change, and the command line says to keep it open.
+    broke_away: bool = True
+
+
+#: The largest payload the direct child is ever handed: the child's own request cap (``elevated_apply``), checked
+#: BEFORE anything is spawned (review 2, L2), so an oversized request is refused, never half-written.
+MAX_DIRECT_PAYLOAD_BYTES = 64 * 1024
+#: The most of the child's stdout that is ever read (the result line itself is capped at ``_MAX_RESULT_BYTES``).
+_MAX_DIRECT_OUTPUT_BYTES = 4 * _MAX_RESULT_BYTES
+#: After the child exits, how long to wait for the two pipe threads (its ends are closed; this only bounds the join).
+_DRAIN_S = 10.0
+
+
+def _child_environment() -> dict[str, str]:
+    """A COPY of this process's environment for the direct child, minus the two password variables (review 2, L1).
+
+    The child never reads them (the payload carries what it needs), so they have no reason to be in a second process.
+    The names come from :mod:`src.utils.secret_env`, the one spelling. Everything else is inherited deliberately:
+    ``DISTRICTSYNC_DATA_DIR`` must reach the child so a machine-scoping op refuses under it (step ``OVERRIDE``).
+    """
+    from src.utils.secret_env import SFTP_PASSWORD_ENV_VAR, TASK_PASSWORD_ENV_VAR
+
+    dropped = {TASK_PASSWORD_ENV_VAR.upper(), SFTP_PASSWORD_ENV_VAR.upper()}
+    return {name: value for name, value in os.environ.items() if name.upper() not in dropped}
 
 
 def _spawn_detached(argv: list[str], flags: int) -> subprocess.Popen[bytes]:
@@ -517,7 +655,35 @@ def _spawn_detached(argv: list[str], flags: int) -> subprocess.Popen[bytes]:
         creationflags=flags,
         shell=False,
         close_fds=True,
+        env=_child_environment(),
     )
+
+
+def _feed(stream: IO[bytes] | None, data: bytes) -> None:
+    """Write the payload to the child's stdin and close it. Runs on its own thread (review 2, L2). Never raises."""
+    if stream is None:
+        return
+    try:
+        stream.write(data)
+        stream.flush()
+    except (OSError, ValueError):
+        pass  # the child went away; its exit (or the wait's bound) settles the outcome
+    finally:
+        with contextlib.suppress(OSError, ValueError):
+            stream.close()
+
+
+def _drain(stream: IO[bytes] | None, into: list[bytes]) -> None:
+    """Read the child's stdout (bounded) until it closes. Runs on its own thread. Never raises."""
+    if stream is None:
+        return
+    try:
+        into.append(stream.read(_MAX_DIRECT_OUTPUT_BYTES))
+    except (OSError, ValueError):
+        pass
+    finally:
+        with contextlib.suppress(OSError, ValueError):
+            stream.close()
 
 
 def run_detached(argv: list[str], stdin_bytes: bytes, *, timeout_s: float) -> DetachedRun:
@@ -529,19 +695,24 @@ def run_detached(argv: list[str], stdin_bytes: bytes, *, timeout_s: float) -> De
     started:
 
     * **Spawn.** ``CreateProcess`` (never ShellExecute), a list argv, no shell, flags :data:`DETACHED_CHILD_FLAGS`
-      plus :data:`CREATE_BREAKAWAY_FROM_JOB`. When the parent's job forbids breakaway, ``CreateProcess`` refuses with
-      ``ERROR_ACCESS_DENIED`` and nothing started, so it is retried ONCE inside the job (still off the console and the
-      Ctrl+C group), with a WARNING: in that host, ending the session can still end the change. Any other launch
-      failure is ``LAUNCH_FAILED``.
+      plus :data:`CREATE_BREAKAWAY_FROM_JOB`, and an environment COPY without the password variables. When the
+      parent's job forbids breakaway, ``CreateProcess`` refuses with ``ERROR_ACCESS_DENIED`` and nothing started, so
+      it is retried ONCE inside the job (still off the console and the Ctrl+C group), with a WARNING and
+      ``broke_away=False``: in that host, ending the session can still end the change. Any other launch failure is
+      ``LAUNCH_FAILED``; so is a payload over :data:`MAX_DIRECT_PAYLOAD_BYTES` (nothing is spawned).
     * **Payload.** ``stdin_bytes`` (it may carry a password) is written to an anonymous pipe only this parent and
-      this child hold, then closed: never argv, never the environment, never a file, never a log.
-    * **Result.** The child's stdout, a second anonymous pipe (``stderr`` is discarded); :func:`parse_result` reads it.
+      this child hold, then closed: never argv, never the environment, never a file, never a log. The write runs on
+      its own thread, so a child that never reads cannot hold the parent past its bound (review 2, L2).
+    * **Result.** The child's stdout, a second anonymous pipe (``stderr`` is discarded), drained on its own thread;
+      :func:`parse_result` reads it.
     * **Timeout.** A bounded wait (never infinite), and on expiry the child is NOT terminated: the ops it runs are
       bounded steps that must not stop between a delete and its re-register, so it is left to finish and the caller
-      reports what a read-back can confirm (``TIMEOUT``, which every caller already resolves that way).
+      says the change is still running (``TIMEOUT`` on the direct path).
     """
     if sys.platform != "win32":
         return DetachedRun(ElevationOutcome(ElevationResult.LAUNCH_FAILED, error="Only available on Windows."))
+    if len(stdin_bytes) > MAX_DIRECT_PAYLOAD_BYTES:
+        return DetachedRun(ElevationOutcome(ElevationResult.LAUNCH_FAILED, error="The request is too large."))
     broke_away = True
     try:
         try:
@@ -558,14 +729,23 @@ def run_detached(argv: list[str], stdin_bytes: bytes, *, timeout_s: float) -> De
     except (OSError, ValueError) as exc:
         detail = getattr(exc, "winerror", None) or type(exc).__name__
         return DetachedRun(ElevationOutcome(ElevationResult.LAUNCH_FAILED, error=f"CreateProcess failed ({detail})."))
+    chunks: list[bytes] = []
+    writer = threading.Thread(target=_feed, args=(proc.stdin, stdin_bytes), name="dsync-elev-stdin", daemon=True)
+    reader = threading.Thread(target=_drain, args=(proc.stdout, chunks), name="dsync-elev-stdout", daemon=True)
+    writer.start()
+    reader.start()
     try:
-        output, _ = proc.communicate(input=stdin_bytes, timeout=timeout_s)
+        proc.wait(timeout=timeout_s)
     except subprocess.TimeoutExpired:
         logger.warning(
             "The change is still running after %s seconds; it was left to finish, and is confirmed by reading back.",
             int(timeout_s),
         )
         return DetachedRun(ElevationOutcome(ElevationResult.TIMEOUT), broke_away=broke_away)
+    writer.join(_DRAIN_S)
+    reader.join(_DRAIN_S)
     return DetachedRun(
-        ElevationOutcome(ElevationResult.COMPLETED, exit_code=proc.returncode), output=output, broke_away=broke_away
+        ElevationOutcome(ElevationResult.COMPLETED, exit_code=proc.returncode),
+        output=b"".join(chunks),
+        broke_away=broke_away,
     )

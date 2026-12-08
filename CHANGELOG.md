@@ -49,7 +49,8 @@ Per-release download links and auto-generated commit notes live on the
   `--schedule-remove`, `--migrate --apply` and the update setting. The change runs in a separate background
   process, so pressing Ctrl+C or closing the window cannot stop it halfway, and neither can a dropped remote
   session where Windows lets that process leave the session (otherwise DistrictSync warns you to keep the session
-  open). If the change takes longer than expected, DistrictSync lets it finish and reports what it can confirm.
+  open). If the change takes longer than expected, DistrictSync lets it finish and says to check again in a few
+  minutes; if another DistrictSync change is still running, it starts nothing and says to wait for it.
   From a session that is not elevated and cannot show the permission prompt, it now says to run DistrictSync.exe
   from an elevated PowerShell or command prompt, or to connect as an administrator, and exits 1. DistrictSync still
   never asks to run as administrator by itself (DSYNC-119).

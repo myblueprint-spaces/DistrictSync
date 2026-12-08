@@ -443,7 +443,21 @@ def _schedule_register(args: argparse.Namespace) -> int:
     password = _read_task_password(args, spec.account) if spec.needs_password else None
     code, message = headless.register(run_time=args.time or "", spec=spec, password=password, wake_to_run=args.wake)
     print(message)
+    _print_in_job_notice()
     return code
+
+
+def _print_in_job_notice() -> None:
+    """DSYNC-119 review 2 (M2): after an elevating command, ONE line when its direct child had to stay in the job.
+
+    That happens only in a remote session whose job forbids breakaway; there, ending the session can still stop a
+    change halfway, so the admin is told to keep it open. Printed after the command's own result, at most once.
+    """
+    from src.scheduler.windows import take_in_job_notice
+
+    notice = take_in_job_notice()
+    if notice is not None:
+        print(notice)
 
 
 def _configure(args: argparse.Namespace) -> int:
@@ -558,6 +572,7 @@ def _migrate_apply(args: argparse.Namespace) -> int:
     result = migration_apply.run(declared=declared, collect=collect, delivery_flags_given=bool(args.sftp_host))
     for line in result.lines:
         print(line)
+    _print_in_job_notice()
     return result.code
 
 
@@ -567,6 +582,7 @@ def _schedule_remove() -> int:
 
     code, message = headless.remove()
     print(message)
+    _print_in_job_notice()
     return code
 
 
@@ -589,6 +605,7 @@ def _machine_setup(args: argparse.Namespace) -> int:
     result = machine_setup.run(args.updates or policy.DEFAULT_UPDATE_MODE)
     for line in result.lines:
         print(line)
+    _print_in_job_notice()
     return result.code
 
 
