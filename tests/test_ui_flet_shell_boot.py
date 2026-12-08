@@ -29,7 +29,7 @@ import pytest
 
 from src.config.app_config import AppConfig
 from src.history.store import write_run_record
-from src.ui_flet import home_status, nav, shell
+from src.ui_flet import home_status, nav, shell, tokens
 from src.ui_flet.screens import home
 from tests.test_app_config_identity import V38X_CONFIG_JSON
 
@@ -951,7 +951,9 @@ class TestACappedColumnFitsANarrowWindow:
         inner = ft.Text("x")
         cell = self._capped(shell.reading_column(inner))
         assert cell.content is inner
-        assert cell.width == shell.READING_WIDTH == 960
+        # Review L4: the cap is a token (tokens.py is the ONLY size source), not a shell literal.
+        assert cell.width == tokens.width_reading == 960
+        assert not hasattr(shell, "READING_WIDTH")
         assert cell.expand is True and cell.expand_loose is True
 
     def test_the_launch_page_column_shrinks_too(self):

@@ -293,17 +293,35 @@ class TestTheCommandLineEdges:
     )
     def test_a_folder_already_there_is_named_with_what_to_do(self, monkeypatch, capsys, step, folder):
         """DSYNC-118 (lab T26): a standard user pre-created the folder (or a junction). The refusal names THAT folder,
-        says DistrictSync did not make it, and says what the administrator does next."""
+        says why it is refused, and what the administrator does next. It never claims who made the folder: the same
+        step refuses DistrictSync's OWN folder after its permissions were changed (review M1)."""
         self._refused_at(monkeypatch, step)
         assert cli(["--machine-setup"]) == 1
         out = " ".join(capsys.readouterr().out.split())
         assert str(folder()) in out
-        assert "was not made by DistrictSync" in out
-        assert (
-            "An administrator should check what is in it and who created it, remove it, then run "
-            "DistrictSync.exe --machine-setup again." in out
-        )
+        assert "is not set up the way DistrictSync expects (its owner or permissions don't match)" in out
+        assert "not made by DistrictSync" not in out and "didn't make" not in out
+        assert "then run DistrictSync.exe --machine-setup again." in out
         assert "see the log" not in out
+
+    def test_the_shared_folder_copy_never_tells_anyone_to_delete_districtsyncs_own_settings(self, monkeypatch, capsys):
+        """Review M1: ``pre_existing`` is also DistrictSync's own shared folder (``ProgramData``) whose ACL an
+        administrator loosened. Removing it would delete the shared settings, run history and sealed delivery password,
+        so the copy says to repair a folder holding DistrictSync's settings, and to remove it only if it is not ours."""
+        self._refused_at(monkeypatch, ProvisionStep.PRE_EXISTING)
+        cli(["--machine-setup"])
+        out = " ".join(capsys.readouterr().out.split())
+        assert (
+            "If it holds DistrictSync's settings, repair its permissions instead of removing it, or send "
+            "DistrictSync.exe --diagnose output to support. Remove it only if it is not DistrictSync's" in out
+        )
+
+    def test_the_updater_folder_copy_is_direct_because_it_holds_no_settings(self, monkeypatch, capsys):
+        self._refused_at(monkeypatch, ProvisionStep.PRE_EXISTING_UPDATER)
+        cli(["--machine-setup"])
+        out = " ".join(capsys.readouterr().out.split())
+        assert "An administrator should check what is in it and who created it, remove it" in out
+        assert "repair its permissions" not in out
 
     def test_the_two_folders_are_never_confused(self, monkeypatch, capsys):
         self._refused_at(monkeypatch, ProvisionStep.PRE_EXISTING)
@@ -325,6 +343,42 @@ class TestTheCommandLineEdges:
         self._refused_at(monkeypatch, ProvisionStep.PRE_EXISTING)
         lines = machine_setup.run("notify").lines
         assert lines[0] == machine_setup.PRE_EXISTING_FOLDER.format(folder=provisioning.paths.machine_data_dir())
+
+    @pytest.mark.parametrize("step", [ProvisionStep.PRE_EXISTING, ProvisionStep.PRE_EXISTING_UPDATER])
+    def test_the_window_points_at_its_own_try_again(self, monkeypatch, step):
+        """Review L3: the window keeps its filled "Try again" (it works once the folder is fixed), so its copy says to
+        try again here, or run the command; the command line keeps "run --machine-setup again"."""
+        from unittest.mock import MagicMock
+
+        from src.scheduler import machine_setup
+        from src.ui_flet import machine_setup_window as win
+
+        self._refused_at(monkeypatch, step)
+        result = machine_setup.run("notify")
+        body = win.build_machine_setup_body(MagicMock(), request=lambda mode: result, reexec=lambda: None)
+        import asyncio
+
+        import flet as ft
+
+        def walk(c):  # noqa: ANN001, ANN202
+            yield c
+            for attr in ("controls", "content", "action"):
+                child = getattr(c, attr, None)
+                for item in child if isinstance(child, list) else [child] if child is not None else []:
+                    if isinstance(item, ft.Control):
+                        yield from walk(item)
+
+        (button,) = [c for c in walk(body) if isinstance(c, ft.FilledButton)]
+        asyncio.run(button.on_click(None))
+        text = " ".join(
+            " ".join(str(getattr(c, a)).split())
+            for c in walk(body)
+            for a in ("value", "content")
+            if isinstance(getattr(c, a, None), str)
+        )
+        assert "then try again here, or run DistrictSync.exe --machine-setup." in text
+        assert "--machine-setup again" not in text
+        assert [c.content for c in walk(body) if isinstance(c, ft.FilledButton)] == [win.RETRY_LABEL]
 
     def test_updates_without_machine_setup_is_a_usage_error(self):
         assert cli(["--updates", "off"]) == 2

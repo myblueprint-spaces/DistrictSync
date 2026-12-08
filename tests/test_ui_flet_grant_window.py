@@ -302,6 +302,8 @@ class TestAKnownNonAdministrator:
         detail = grant_access.NOT_ADMIN_DETAIL
         assert detail.startswith("Ask an administrator on this computer")
         assert "give your account access" in detail
+        # Review L1: membership is read from the token, which is stale until a fresh logon.
+        assert detail.endswith("If you were just made an administrator, sign out of Windows and back in first.")
         assert "DSYNC" not in detail.upper()
 
     @pytest.mark.parametrize("administrator", [True, None], ids=["administrator", "cannot-tell"])
