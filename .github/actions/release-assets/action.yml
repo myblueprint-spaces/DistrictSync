@@ -1,0 +1,94 @@
+name: Release assets
+description: >-
+  The ONE assembly of a release's assets, shared by release.yml's `publish-release` (a tag: attaches them) and
+  `publish-dry` (a release-shape dispatch: uploads them as an artifact instead). Downloads the build artifacts, renames
+  them to their published names, zips the Group Policy templates, writes SHA256SUMS.txt, checks `artifacts/` holds
+  exactly the assets, and renders the release-notes body to `release-notes.md`. It publishes nothing itself and needs
+  no write permission. The caller checks the repository out first (deploy/group-policy/ and this action live in it).
+
+runs:
+  using: composite
+  steps:
+    # The download `name:` values MUST byte-match the upload names: flet-pack.yml's DistrictSync-<matrix.os>
+    # (windows-latest / ubuntu-22.04 / macos-latest), and release.yml's signing and installer jobs.
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: DistrictSync-windows-signed
+        path: artifacts/windows
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: DistrictSync-ubuntu-22.04
+        path: artifacts/linux
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: DistrictSync-macos-latest
+        path: artifacts/macos
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: DistrictSync-windows-installer-signed
+        path: artifacts/installer
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: DistrictSync-windows-msi-signed
+        path: artifacts/msi
+
+    # macOS publishes TWO assets (plan 0045): the .dmg is the district-facing
+    # download — a disk image whose .app survives with its executable bit intact —
+    # and the bare binary stays for a headless Mac running the CLI, on the same
+    # `chmod +x` footing as Linux. The bare binary is NOT the double-click artifact:
+    # extension-less and non-executable after a browser download, Finder can only
+    # open it in a text editor, which is the bug this replaced.
+    # The download folders must be empty afterwards (rmdir refuses otherwise): nothing unexpected rides along.
+    - name: Rename and mark executables
+      shell: bash
+      run: |
+        set -euo pipefail
+        mv artifacts/windows/DistrictSync.exe          artifacts/DistrictSync-windows.exe
+        mv artifacts/linux/DistrictSync                artifacts/DistrictSync-linux
+        mv artifacts/macos/DistrictSync-macos.dmg      artifacts/DistrictSync-macos.dmg
+        mv artifacts/macos/DistrictSync                artifacts/DistrictSync-macos
+        mv artifacts/installer/myBlueprint.DistrictSync-win-Setup.exe artifacts/DistrictSync-Setup.exe
+        mv artifacts/msi/msi-release.msi               artifacts/DistrictSync.msi
+        chmod +x artifacts/DistrictSync-linux artifacts/DistrictSync-macos
+        rmdir artifacts/windows artifacts/linux artifacts/macos artifacts/installer artifacts/msi
+
+    # The layout an administrator copies into PolicyDefinitions (or the Central Store): the .admx at the top, the
+    # .adml in its language folder. Exactly those two files, checked after zipping.
+    - name: Zip the Group Policy templates
+      shell: bash
+      run: |
+        set -euo pipefail
+        (cd deploy/group-policy && zip -X ../../artifacts/DistrictSync-GroupPolicy.zip DistrictSync.admx en-US/DistrictSync.adml)
+        members=$(unzip -Z1 artifacts/DistrictSync-GroupPolicy.zip | LC_ALL=C sort | tr '\n' ' ')
+        echo "DistrictSync-GroupPolicy.zip: $members"
+        if [ "$members" != "DistrictSync.admx en-US/DistrictSync.adml " ]; then
+          echo "::error::the Group Policy zip holds '$members', want DistrictSync.admx and en-US/DistrictSync.adml"
+          exit 1
+        fi
+
+    # Integrity anchor (RC9): SHA-256 of every released binary, attached to the
+    # Release so a downloader can verify. Then `artifacts/` must hold exactly the assets and the sums: the folder IS
+    # the would-be release (publish-dry uploads it whole; publish-release's files: list is pinned to ASSETS by a test).
+    - name: Compute SHA-256 checksums
+      shell: bash
+      env:
+        ASSETS: >-
+          DistrictSync.msi DistrictSync-GroupPolicy.zip DistrictSync-Setup.exe DistrictSync-windows.exe
+          DistrictSync-linux DistrictSync-macos.dmg DistrictSync-macos
+      run: |
+        set -euo pipefail
+        cd artifacts
+        # shellcheck disable=SC2086  # ASSETS is a word list by design
+        sha256sum $ASSETS > SHA256SUMS.txt
+        cat SHA256SUMS.txt
+        have=$(find . -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort | tr '\n' ' ')
+        want=$(printf '%s\n' $ASSETS SHA256SUMS.txt | LC_ALL=C sort | tr '\n' ' ')
+        if [ "$have" != "$want" ]; then
+          echo "::error::artifacts/ holds '$have', want '$want'"
+          exit 1
+        fi
+
+    # The release-notes body, from release-notes.md beside this file; publish-release passes it as body_path.
+    - name: Render the release notes
+      shell: bash
+      run: cp "$GITHUB_ACTION_PATH/release-notes.md" release-notes.md

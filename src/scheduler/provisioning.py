@@ -121,6 +121,8 @@ class ProvisionStep(StrEnum):
     SOURCE = "source"  # the payload named a per-user profile that is not ours
     PRINCIPAL = "principal"  # the account could not be validated, resolved, or may not be touched
     PRE_EXISTING = "pre_existing"  # something is already there and it is not a profile we may resume
+    # DSYNC-118: the SYSTEM updater's folder is the one already there (its own id, so the refusal can name it)
+    PRE_EXISTING_UPDATER = "pre_existing_updater"
     CREATE = "create"  # CreateDirectoryW failed for any other reason
     MIGRATE = "migrate"  # the per-user profile could not be copied intact
     # nosec B105 - a STEP ID. Bandit keys on the member's name; the value is the word that
@@ -1113,7 +1115,7 @@ def ensure_updater_dir() -> None:
     trusted (admin-owned, no write ace for anyone else). Never adopts a folder someone else made.
 
     Raises:
-        ProvisionRefused: :attr:`ProvisionStep.PRE_EXISTING` for a folder that is there and untrusted;
+        ProvisionRefused: :attr:`ProvisionStep.PRE_EXISTING_UPDATER` for a folder that is there and untrusted;
             :attr:`ProvisionStep.CREATE` when it cannot be made.
     """
     from src.update.service import state_dir, state_dir_trusted
@@ -1123,7 +1125,7 @@ def ensure_updater_dir() -> None:
         _create_directory_with_sddl(folder, updater_dir_sddl())
     except FileExistsError:
         if not state_dir_trusted(folder):
-            raise ProvisionRefused(ProvisionStep.PRE_EXISTING) from None
+            raise ProvisionRefused(ProvisionStep.PRE_EXISTING_UPDATER) from None
     except OSError as exc:
         raise ProvisionRefused(ProvisionStep.CREATE) from exc
 

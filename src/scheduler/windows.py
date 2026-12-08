@@ -345,6 +345,40 @@ def is_elevated() -> bool:
         return False
 
 
+def in_administrators_group() -> bool | None:
+    """Whether this Windows ACCOUNT is a member of the local Administrators group, elevated or not (DSYNC-118).
+
+    Not :func:`is_elevated`: that asks whether THIS process holds the group ENABLED, which is ``False`` for an
+    administrator under UAC's filtered token, the very account the one-time grant window is for. Here the question is
+    membership, read from this process's own token groups: Windows puts Administrators in the token of every member,
+    enabled when elevated and deny-only when filtered, and leaves it out entirely for a standard user.
+
+    ``True`` a member · ``False`` PROVABLY not one · ``None`` cannot tell (off Windows, or any failure). A caller that
+    hides something on ``False`` must keep it on ``None``: the answer fails open.
+    """
+    if sys.platform != "win32":
+        return None
+    try:
+        from src.scheduler.batch_right import SID_ADMINISTRATORS
+
+        return SID_ADMINISTRATORS in _token_group_sids()
+    except Exception:  # noqa: BLE001 - "cannot tell" is the answer for any failure, never "not a member"
+        return None
+
+
+def _token_group_sids() -> frozenset[str]:  # pragma: no cover - Windows-only token read
+    """The SID strings of this process token's groups (every attribute, deny-only included). Raises on failure."""
+    import win32api  # noqa: PLC0415 - lazy: Windows-only
+    import win32security  # noqa: PLC0415 - lazy: Windows-only
+
+    token = win32security.OpenProcessToken(win32api.GetCurrentProcess(), win32security.TOKEN_QUERY)
+    try:
+        groups = win32security.GetTokenInformation(token, win32security.TokenGroups)
+    finally:
+        token.Close()
+    return frozenset(str(win32security.ConvertSidToStringSid(sid)) for sid, _attributes in groups)
+
+
 def module_prefix(exe_path: Path) -> str:
     """``"-m src.main "`` when ``exe_path`` is a Python interpreter (a source run), else ``""``.
 

@@ -602,6 +602,108 @@ class TestDiscoveryCases:
         assert world["state"]["elevated"] == 0
 
 
+def _per_user_layout(world, monkeypatch, *, profile: str) -> tuple[Path, Path]:
+    """Put the OLD nightly's program in a real per-user ``Setup.exe`` layout under ``<tmp>/Users/<profile>``, with this
+    account's profile at ``<tmp>/Users/admin``. Returns ``(old_exe, this_account_update_exe_or_missing)``."""
+    from src.update.package import PACK_ID
+
+    users = world["tmp"] / "Users"
+    root = users / profile / "AppData" / "Local" / PACK_ID
+    old_exe = root / "current" / "DistrictSync.exe"
+    old_exe.parent.mkdir(parents=True)
+    old_exe.write_bytes(b"")
+    (root / "Update.exe").write_bytes(b"")
+    mine = users / "admin" / "AppData" / "Local" / PACK_ID / "Update.exe"
+    monkeypatch.setattr(task_com, "_user_profile_roots", lambda: [users / "admin"])
+    monkeypatch.setattr(migration_apply, "_own_update_exe", lambda: mine if mine.is_file() else None)
+
+    def uninstall(exe: Path) -> int:
+        """What the real ``Update.exe uninstall --silent`` does: the install folder, ``Update.exe`` with it, is gone."""
+        world["state"]["uninstalled"].append(exe)
+        for item in sorted(exe.parent.rglob("*"), reverse=True):
+            item.unlink() if item.is_file() else item.rmdir()
+        return 0
+
+    monkeypatch.setattr(migration_apply, "_uninstall", uninstall)
+    world["sched"].old_exe = str(old_exe)
+    facts = world["sched"].tasks[NAME]
+    world["sched"].tasks[NAME] = TaskFacts(
+        **{
+            **facts.__dict__,
+            "action_path": str(old_exe),
+            "working_dir": str(old_exe.parent),
+            "run_as": ADMIN,
+            "logon_type": task_com.TASK_LOGON_INTERACTIVE_TOKEN,
+        }
+    )
+    return old_exe, mine
+
+
+class TestTheLeftLineFollowsTheOldProgramsKind:
+    """DSYNC-118 (lab T7): the "Left" line about the old program is decided by what the old program WAS, read before
+    anything changed. Lab: a per-user ``Setup.exe`` copy was removed by its own uninstaller ("Moved: ... removed"), and
+    the report then also said "Left: The old program (a copy in another folder ...) was left where it is", because the
+    kind was read AFTER the uninstaller had deleted the ``Update.exe`` that marks a per-user install."""
+
+    @staticmethod
+    def _left(result: migration_apply.ApplyResult) -> list[str]:
+        return [line for line in result.lines if line.startswith("Left: ")]
+
+    def test_a_one_file_exe_is_the_never_deleted_line(self, world):
+        _with_record()
+        result = _run()
+        assert result.code == 0, _text(result)
+        assert sorted(self._left(result)) == sorted(
+            [
+                "Left: " + migration_apply.ONE_FILE_KEPT.format(copy=migration.OTHER_COPY_ELSEWHERE),
+                "Left: " + migration_apply.SERVICE_PROFILE_NOT_COPIED,  # a password account: its own profile
+            ]
+        )
+        assert "never deletes it" in migration_apply.ONE_FILE_KEPT
+
+    def test_this_accounts_removed_copy_has_no_left_line_about_it(self, world, monkeypatch):
+        """The lab case: the old program IS this account's per-user copy, and its uninstaller removed it."""
+        old_exe, mine = _per_user_layout(world, monkeypatch, profile="admin")
+        result = _run()
+        assert result.code == 0, _text(result)
+        assert world["state"]["uninstalled"] == [mine]
+        assert not old_exe.exists()  # the uninstaller really ran: the kind must have been read BEFORE it
+        assert "Moved: " + migration_apply.OWN_COPY_REMOVED in result.lines
+        assert self._left(result) == [], _text(result)
+
+    def test_this_accounts_copy_that_would_not_uninstall_is_named_once(self, world, monkeypatch):
+        old_exe, mine = _per_user_layout(world, monkeypatch, profile="admin")
+        monkeypatch.setattr(migration_apply, "_uninstall", lambda exe: 3)
+        result = _run()
+        assert result.code == 0, _text(result)
+        assert self._left(result) == ["Left: " + migration_apply.OWN_COPY_NOT_REMOVED.format(code=3)]
+
+    def test_another_accounts_copy_is_the_run_its_uninstaller_line(self, world, monkeypatch):
+        """Under another profile on this computer: the profiles folder is a profile root, the copy is not this
+        account's, so it is the one-command line, and never the never-deleted line."""
+        from src.update.package import PACK_ID
+
+        users = world["tmp"] / "Users"
+        old_exe, _mine = _per_user_layout(world, monkeypatch, profile="someone")
+        monkeypatch.setattr(task_com, "_user_profile_roots", lambda: [users / "admin", users])
+        result = _run()
+        assert result.code == 0, _text(result)
+        assert world["state"]["uninstalled"] == []
+        assert old_exe.exists()
+        assert self._left(result) == ["Left: " + migration_apply.OTHER_ACCOUNT_COPY.format(pack=PACK_ID)]
+
+    def test_the_kind_words_have_no_nested_parentheses(self, world):
+        """Every place the kind is printed: ``--migrate``'s line, and ``--apply``'s Found, Left and Way back."""
+        for words in (migration.OTHER_COPY_ELSEWHERE, migration.OTHER_COPY_PER_USER):
+            assert "(" not in words and ")" not in words
+        _with_record()
+        for line in _run().lines:
+            depth = 0
+            for char in line:
+                depth += {"(": 1, ")": -1}.get(char, 0)
+                assert depth <= 1, f"nested parentheses: {line}"
+
+
 class TestParseArguments:
     def test_the_apps_own_command_line_parses(self):
         cmd = migration_apply.parse_arguments(

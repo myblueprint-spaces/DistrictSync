@@ -20,7 +20,8 @@ command is the explicit way in, and it follows plan section 5 step by step:
    ANY answer (or none), and that read is what the report and the exit code follow.
 5. **Old copies:** only once the nightly runs this copy. A copy installed for THIS account is removed with its own
    ``Update.exe uninstall --silent``; one installed for another account is reported with the one command; a one-file
-   exe is never deleted (the district's own scripts may use it).
+   exe is never deleted (the district's own scripts may use it). Which of the three the old program is was read in
+   step 1 (:func:`classify_old_copy`), because the uninstaller removes what marks a per-user copy (DSYNC-118).
 6. **Report**, printed and logged, naming no account and no path: Found / Moved / Left / Next, and the way back.
 
 Exit 0 only when the nightly runs this copy and delivery passed its test (or is off); 1 otherwise (``main`` returns 2
@@ -157,7 +158,7 @@ NOT_RUN_REASONS: dict[str, str] = {
 }
 OLD_COPIES_KEPT = "Old copies were left as they are, because the nightly does not run this copy."
 ONE_FILE_KEPT = (
-    "The old program ({copy}) was left where it is: DistrictSync never deletes it, because your own scripts may use "
+    "The old program, {copy}, was left where it is: DistrictSync never deletes it, because your own scripts may use "
     "it. Delete it yourself once nothing uses it."
 )
 OWN_COPY_REMOVED = "The copy installed for this Windows account was removed with its own uninstaller."
@@ -530,6 +531,38 @@ def _old_is_per_user_install(program: str) -> bool:
         return False
 
 
+class OldCopy(Enum):
+    """What the old program IS, read once BEFORE anything changes (DSYNC-118, lab T7).
+
+    It must be read first: this account's own uninstaller (step 5) deletes the ``Update.exe`` that marks a per-user
+    install, so a read after it called the removed copy "a copy in another folder" and printed the never-deleted line.
+    """
+
+    THIS_ACCOUNT = "this_account"  # this account's per-user install: step 5 removes it with its own uninstaller
+    OTHER_ACCOUNT = "other_account"  # a per-user install in another profile: the "run its uninstaller" line
+    ELSEWHERE = "elsewhere"  # a one-file exe, or any other folder: never deleted
+
+
+def classify_old_copy(program: str) -> OldCopy:
+    """The old program's kind. Never raises; anything unreadable is the kind the report can say least about."""
+    if not _old_is_per_user_install(program):
+        return OldCopy.ELSEWHERE
+    own = _own_update_exe()
+    root = _install_root(program)
+    if own is None or root is None:
+        return OldCopy.OTHER_ACCOUNT
+    try:
+        same = root.resolve() == own.parent.resolve()
+    except OSError:
+        return OldCopy.OTHER_ACCOUNT
+    return OldCopy.THIS_ACCOUNT if same else OldCopy.OTHER_ACCOUNT
+
+
+def _copy_words(old_copy: OldCopy) -> str:
+    """The report's words for the old program: by KIND, never its path (review G3)."""
+    return migration.OTHER_COPY_ELSEWHERE if old_copy is OldCopy.ELSEWHERE else migration.OTHER_COPY_PER_USER
+
+
 def _install_root(program: str) -> Path | None:
     from src.update.startup import install_root
 
@@ -709,8 +742,9 @@ def _recorded(cfg: AppConfig) -> tuple[str, PrincipalKind] | None:
     return record.run_as_user or "", record.run_as_kind
 
 
-def _old_copies(report: Report, old_program: str | None, task_name: str) -> None:
-    """Step 5, only once the nightly runs this copy, and never while it is running (review M2)."""
+def _old_copies(report: Report, old_copy: OldCopy | None, task_name: str) -> None:
+    """Step 5, only once the nightly runs this copy, and never while it is running (review M2). ``old_copy`` is the kind
+    read before anything changed (``None``: the nightly already ran this copy, so there is no old program)."""
     from src.update.package import PACK_ID
 
     own = _own_update_exe()
@@ -724,20 +758,17 @@ def _old_copies(report: Report, old_program: str | None, task_name: str) -> None
                 report.moved.append(OWN_COPY_REMOVED)
             else:
                 report.left.append(OWN_COPY_NOT_REMOVED.format(code=code))
-    if old_program is None:
-        return
-    if _old_is_per_user_install(old_program):
-        root = _install_root(old_program)
-        if own is None or root is None or root.resolve() != own.parent.resolve():
-            report.left.append(OTHER_ACCOUNT_COPY.format(pack=PACK_ID))
-    else:
-        report.left.append(ONE_FILE_KEPT.format(copy=migration._other_copy_kind(old_program)))
+    # THIS_ACCOUNT has no line of its own: the uninstall above already said removed, not removed, or skipped.
+    if old_copy is OldCopy.OTHER_ACCOUNT:
+        report.left.append(OTHER_ACCOUNT_COPY.format(pack=PACK_ID))
+    elif old_copy is OldCopy.ELSEWHERE:
+        report.left.append(ONE_FILE_KEPT.format(copy=_copy_words(old_copy)))
 
 
-def _way_back(old: OldNightly, kind: PrincipalKind) -> str:
+def _way_back(old: OldNightly, kind: PrincipalKind, old_copy: OldCopy) -> str:
     words, principal = KIND_WORDS[kind]
     return WAY_BACK.format(
-        copy=migration._other_copy_kind(old.program),
+        copy=_copy_words(old_copy),
         time=old.run_time,
         kind=words,
         wake=", waking the computer to run" if old.wake_to_run else "",
@@ -768,7 +799,7 @@ def _folders_problem(command: NightlyCommand) -> str | None:
     return None
 
 
-def _not_ready(old: OldNightly, kind: PrincipalKind, account: str, current: str) -> str | None:
+def _not_ready(old: OldNightly, old_copy: OldCopy, kind: PrincipalKind, account: str, current: str) -> str | None:
     """Every refusal that needs no prompt and no change, in one place (H1 folders, M6 district, M3 old copy)."""
     folders = _folders_problem(old.command)
     if folders is not None:
@@ -779,7 +810,7 @@ def _not_ready(old: OldNightly, kind: PrincipalKind, account: str, current: str)
         logger.warning("Migration: the nightly's district config did not load (%s).", type(exc).__name__)
         return DISTRICT_UNRESOLVED.format(sis=old.command.sis)
     foreign = kind is PrincipalKind.MANAGED_SERVICE_ACCOUNT or not _same_account(account, current)
-    if foreign and _old_is_per_user_install(old.program):
+    if foreign and old_copy is not OldCopy.ELSEWHERE:
         # The child's own floor (``_refuse_per_user_install``) would refuse the put-back: said here, in words (M3).
         return OLD_PER_USER_FOREIGN
     return None
@@ -835,8 +866,9 @@ def run(
     old = OldNightly.from_facts(facts)
     if isinstance(old, str):
         return _refuse(report, old)
+    old_copy = classify_old_copy(old.program)  # once, before anything changes (DSYNC-118)
     report.found.append(
-        f"The nightly runs {migration._other_copy_kind(old.program)} every day at {old.run_time}"
+        f"The nightly runs {_copy_words(old_copy)} every day at {old.run_time}"
         + (", waking the computer to run." if old.wake_to_run else ".")
     )
     current = _current_account()
@@ -857,7 +889,7 @@ def run(
         return _refuse(report, RUNNING_NOW)
     if near_run_time(old.run_time, now()):
         return _refuse(report, NEAR_RUN.format(time=old.run_time))
-    problem = _not_ready(old, kind, account, current)
+    problem = _not_ready(old, old_copy, kind, account, current)
     if problem is not None:
         return _refuse(report, problem)
 
@@ -921,7 +953,7 @@ def run(
             answer.stage.name if answer.stage else "unknown",
             answer.check.verdict.name if answer.check else "none",
         )
-    way_back = _way_back(old, kind)
+    way_back = _way_back(old, kind, old_copy)
     if answer.access_kept:
         logger.warning("Migration: a new grant to the shared folder could not be taken back; it stays recorded.")
         report.left.append(ACCESS_KEPT)
@@ -951,7 +983,7 @@ def run(
     if final is Final.NEW:
         report.moved.append(MOVED.format(time=old.run_time, kind=KIND_WORDS[kind][0]))
         _record(old, kind, account)
-        _old_copies(report, old.program, task_name)
+        _old_copies(report, old_copy, task_name)
         report.next.append(NEXT_DONE)
         report.way_back.append(way_back)
         return _done(0, report)
