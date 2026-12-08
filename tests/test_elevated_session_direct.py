@@ -435,7 +435,9 @@ class TestSealFailureRefusesWithAdvice:
     def test_setup_error_classifier_shows_the_advice(self):
         from src.ui_flet.setup_errors import classify_schedule_error
 
-        out = classify_schedule_error(windows._MSG_ELEVATED_SHELL_REQUIRED, False)
+        out = classify_schedule_error(
+            windows._MSG_ELEVATED_SHELL_REQUIRED, False, account_is_current=True, kind=PrincipalKind.PASSWORD
+        )
         assert _ADVICE in out
 
     def test_the_window_maps_the_provision_outcome_to_the_canonical(self):

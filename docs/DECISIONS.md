@@ -3,6 +3,16 @@
 **Convention (adopted 2026-09-23):** every new entry carries a line `Supersedes: <date — title of the replaced entry>` (or `Supersedes: nothing`) directly under its heading, so a replaced decision is found by search rather than by reading prose.
 
 
+## 2026-12-08 - DSYNC-119: an already-elevated session runs every elevated op directly; an unsealable request says "use an elevated shell"
+
+Supersedes: nothing (clarifies 2026-06-25's "the app never runs elevated (per-op UAC)")
+
+**Decided.** The app still never elevates itself by default. But when the USER started it elevated, every elevated op runs directly in that process: ONE seam, `windows.run_elevated_op`, runs `elevated_apply.run_in_process` (the child's own `_dispatch`, payload JSON-round-tripped, result through the same `_write_result` into memory, on a bounded worker with the child's budget) when `is_elevated()`, and the unchanged UAC child otherwise. All eight ops (`register`, `delete`, `provision`, `machine_setup`, `set_update_mode`, `grant_current_user`, `prune_principal`, `migrate_nightly`) and all six parent callers go through it, and each caller maps the same `(outcome, result)` on both paths. When NOT elevated and the DPAPI seal fails (`elevation.SealUnavailable` → `ElevationResult.SEAL_UNAVAILABLE`), every caller reports its own outcome carrying `elevation.ELEVATED_SHELL_ADVICE`, exit 1, instead of the generic "could not start". The rule now reads: "the app never runs elevated (per-op UAC) unless the user started it elevated, in which case the op runs directly".
+
+**Why.** Measured on Server 2022 Core over WinRM as a domain administrator (the normal way to manage Server Core): `--machine-setup` exited 1 with "Could not start the shared-settings change (OSError)", and every later headless step was refused. In that session the token was already elevated and `ShellExecute runas` worked, but DPAPI CurrentUser `Protect` failed ("trusted for delegation"): a network logon has no credentials for the user's master key. SSH is the same logon class. The seal of the request, not UAC, was the failure, and the seal exists only to carry a secret across a UAC boundary that an elevated session does not need to cross.
+
+**Consequences.** In process rather than a direct subprocess: the parent already holds the rights, the op functions take the payload, and a subprocess would need the payload handed over (the very seal that fails, or a new stdin mode); the password stays in memory (never argv, env, a file or a log). The in-process ops run after the CLI preamble, which is safe: provisioning has no logger, the bounded lines `task_com` / `batch_right` write carry no account, and no op reads the parent's pinned scope (`complete_handover` re-pins afterwards as before). A timed-out in-process op cannot be killed the way a child is; it reports `TIMEOUT` and the caller's read-back settles it, the same leaked-worker trade `task_com.bounded` already makes. The test suite pins `runs_ops_directly` to `False` because GitHub's Windows runners are elevated. Product-Integration-Validation was not consulted: no column or row-set changes.
+
 ## 2026-11-28 (later) - DSYNC-116 review: the move grants the account first, parses the task as Windows does, and never claims an unsettled result
 
 Supersedes: nothing (amends the entry below)

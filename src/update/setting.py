@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from src.scheduler.elevation import ELEVATED_SHELL_ADVICE
 from src.update import policy
 from src.utils.install_kind import InstallKind
 
@@ -82,6 +83,9 @@ APPLY_COPY: dict[str, str] = {
     ),
     "declined": "The Windows permission prompt was declined, so nothing was changed.",
     "launch_failed": "Windows did not show the permission prompt, so nothing was changed.",
+    "needs_elevated_shell": (
+        "This session cannot show the Windows permission prompt, so nothing was changed. " + ELEVATED_SHELL_ADVICE
+    ),
 }
 APPLY_FAILED = "The setting was not changed. Details are in DistrictSync's log."
 

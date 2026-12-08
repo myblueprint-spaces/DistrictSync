@@ -66,6 +66,7 @@ from src.scheduler.windows import (
     _MSG_CHILD_NO_DETAIL,
     _MSG_DIFFERENT_ACCOUNT,
     _MSG_ELEVATED_ACCESS_DENIED,
+    _MSG_ELEVATED_SHELL_REQUIRED,
     _MSG_ELEVATION_LAUNCH_FAILED,
     _MSG_ELEVATION_NO_RESULT,
     _MSG_ELEVATION_TIMEOUT,
@@ -167,6 +168,10 @@ def classify_schedule_error(msg: str, elevated: bool, *, account_is_current: boo
             "DistrictSync from there, or schedule the nightly sync without the Windows password "
             "(it then runs only while you're signed in)."
         )
+    if msg == _MSG_ELEVATED_SHELL_REQUIRED:
+        # DSYNC-119: not elevated, and this session (remote PowerShell / SSH) cannot seal the request for the
+        # prompt. The canonical already says what happened and what to do, in district-IT words.
+        return msg
     if msg == _MSG_ELEVATION_LAUNCH_FAILED:
         return (
             "Windows couldn't show the permission prompt. Try again, or run DistrictSync as an "

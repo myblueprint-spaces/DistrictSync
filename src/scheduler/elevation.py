@@ -99,6 +99,26 @@ class ElevationResult(Enum):
     DECLINED = "declined"  # ShellExecuteEx returned ERROR_CANCELLED (1223) — user said No
     TIMEOUT = "timeout"  # the child did not exit within the bounded wait — terminated
     LAUNCH_FAILED = "launch_failed"  # ShellExecuteEx failed for another reason / non-Windows
+    # DSYNC-119: the request could not be DPAPI-sealed, so nothing was launched. Measured over WinRM (and the same
+    # network-logon class over SSH): the logon carries no credentials to unlock the user's DPAPI master key. Only
+    # ever reported by the NON-elevated path; an elevated session never seals (``windows.run_elevated_op``).
+    SEAL_UNAVAILABLE = "seal_unavailable"
+
+
+#: DSYNC-119: the ONE spelling of what to do when this session cannot hand a change to the permission prompt.
+#: Every caller's refusal copy embeds it (the CLI lines, the window's classifier, the grant window).
+ELEVATED_SHELL_ADVICE = (
+    "Run DistrictSync.exe from an elevated (administrator) PowerShell or command prompt; "
+    "over remote PowerShell or SSH, connect as an administrator."
+)
+
+
+class SealUnavailable(OSError):
+    """The DPAPI CurrentUser seal of an elevation request failed (DSYNC-119). Carries no payload text.
+
+    An ``OSError`` on purpose: every existing ``except OSError`` around a handshake still catches it, so a caller
+    that has not learnt the new outcome degrades to its old "could not start" rather than a traceback.
+    """
 
 
 @dataclass(frozen=True)
@@ -216,7 +236,12 @@ def write_request(payload: dict[str, object]) -> Path:
     directory is created HERE (``handshake_dir`` itself never creates).
     """
     raw = json.dumps(payload).encode("utf-8")
-    protected = protect_blob(raw)
+    try:
+        protected = protect_blob(raw)
+    except OSError as exc:
+        # DSYNC-119: typed so the seam can say "use an elevated shell" instead of "could not start". The
+        # message names the call only; the payload (which may carry a password) is never in it.
+        raise SealUnavailable("The elevation request could not be protected for this Windows logon.") from exc
     directory = paths.handshake_dir()
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{_HANDSHAKE_PREFIX}{secrets.token_hex(16)}.req"

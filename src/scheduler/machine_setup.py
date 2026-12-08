@@ -16,6 +16,7 @@ import logging
 import sys
 from dataclasses import dataclass
 
+from src.scheduler.elevation import ELEVATED_SHELL_ADVICE
 from src.update import policy
 
 logger = logging.getLogger(__name__)
@@ -33,6 +34,11 @@ MACHINE_SETUP_COPY: dict[str, str] = {
     ),
     "unavailable": "The machine setup could not be started on this computer (see the log), so nothing was changed.",
     "failed": "The machine setup failed (see the log).",
+    # DSYNC-119: not elevated, and this session cannot seal the request for the permission prompt (a remote
+    # PowerShell or SSH logon). An elevated session never gets here: it sets the computer up directly.
+    "needs_elevated_shell": (
+        "This session cannot show the Windows permission prompt, so nothing was changed. " + ELEVATED_SHELL_ADVICE
+    ),
 }
 #: What a committed but unusable shared folder means (the child committed against a folder the app refuses).
 MACHINE_SETUP_REFUSED_FOLDER = (
@@ -40,7 +46,9 @@ MACHINE_SETUP_REFUSED_FOLDER = (
     "(reason: {reason}). Run DistrictSync.exe --diagnose and send the report to your support contact."
 )
 #: Outcomes in which the elevated step never ran, so nothing was changed.
-MACHINE_SETUP_NOT_RUN = frozenset({"declined", "launch_failed", "different_account", "unavailable"})
+MACHINE_SETUP_NOT_RUN = frozenset(
+    {"declined", "launch_failed", "different_account", "unavailable", "needs_elevated_shell"}
+)
 PER_USER_COPY_REFUSED = (
     "Error: this copy is installed for one Windows account only, so it cannot be set up for the whole computer. "
     "Install the machine-wide DistrictSync, then run --machine-setup from it."

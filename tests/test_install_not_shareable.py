@@ -20,7 +20,7 @@ from unittest.mock import patch
 
 import pytest
 
-from src.scheduler import elevated_apply, provision_session, task_com, windows
+from src.scheduler import elevated_apply, elevation, provision_session, task_com, windows
 from src.scheduler.provision_session import ProvisionOutcome, request_provision
 from src.scheduler.task_com import Principal, PrincipalKind
 from src.ui_flet import setup_errors
@@ -151,7 +151,7 @@ class TestThePrePromptProvisioningRefusal:
     def test_refused_before_the_account_lookup_and_before_any_prompt(self, tmp_path, principal):
         with (
             patch.object(provision_session, "_resolve_before_prompt") as lookup,
-            patch.object(provision_session.elevation, "run_elevated") as prompt,
+            patch.object(elevation, "run_elevated") as prompt,
         ):
             attempt = self._provision(_installed_layout(tmp_path), principal)
         assert attempt.outcome is ProvisionOutcome.INSTALL_NOT_SHAREABLE

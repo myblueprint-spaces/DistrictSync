@@ -158,6 +158,13 @@ _MSG_ELEVATION_NO_RESULT = "The schedule change could not be confirmed."
 _MSG_ELEVATION_REMOVE_UNCONFIRMED = "The schedule removal could not be confirmed."
 _MSG_DIFFERENT_ACCOUNT = "The permission prompt ran as a different account."
 _MSG_ELEVATION_LAUNCH_FAILED = "Windows could not show the permission prompt."
+# DSYNC-119: NOT elevated, and the request could not be DPAPI-sealed for the permission prompt (a remote PowerShell
+# or SSH logon has no credentials to seal with). Nothing was launched, so nothing changed; the advice is the ONE
+# spelling in ``elevation``.
+_MSG_ELEVATED_SHELL_REQUIRED = (
+    "This session cannot hand the change to the Windows permission prompt, so nothing was changed. "
+    + elevation.ELEVATED_SHELL_ADVICE
+)
 
 # A PRE-FLIGHT refusal, not an elevation outcome (plan 0046 A1): an explicit run-as
 # account that is NOT the account running setup can only be registered WITH its
@@ -770,8 +777,84 @@ def run_elevated_child(req_path: Path, res_path: Path, *, timeout_s: float | Non
     return _run_elevated_child(req_path, res_path, timeout_s=timeout_s)
 
 
+@dataclass(frozen=True)
+class ElevatedRun:
+    """What one elevated op came back with, on EITHER path (DSYNC-119).
+
+    ``outcome`` is the bounded :class:`ElevationOutcome` every caller already maps; ``result`` is the child's
+    ``{ok, message, ...}`` dict (``None`` = no readable result, exactly what ``read_result`` returns). ``direct``
+    is diagnostic only: no caller branches on it, so the two paths report identically.
+    """
+
+    outcome: ElevationOutcome
+    result: dict[str, object] | None = None
+    direct: bool = False
+
+
+def runs_ops_directly() -> bool:
+    """Whether elevated ops run IN THIS PROCESS (DSYNC-119): the user started DistrictSync elevated.
+
+    The app never elevates itself by default; this only USES elevation the user already has (an elevated prompt,
+    or remote PowerShell / SSH as an administrator, where the DPAPI seal of a UAC request cannot even be made).
+    A separate name from :func:`is_elevated` so the test suite can pin every test to the UAC path (an elevated CI
+    runner must never run a real op in-process) without changing what ``is_elevated`` itself reports.
+    """
+    return is_elevated()
+
+
+def run_elevated_op(payload: dict[str, object], *, timeout_s: float | None = None) -> ElevatedRun:
+    """THE seam that decides "direct vs UAC child" for every elevated op (DSYNC-119).
+
+    * **Already elevated** → :func:`src.scheduler.elevated_apply.run_in_process`: the SAME dispatch the child runs,
+      in this process, on a bounded worker (the child's wait budget; on expiry → ``TIMEOUT``, which every caller
+      already resolves honestly). No DPAPI seal, no handshake file, no ShellExecute. In process rather than a
+      direct subprocess because the parent already holds the rights, the op functions take the payload, and a
+      subprocess would need the payload handed over somehow; the password stays in memory instead.
+    * **Not elevated** → the UAC child, unchanged: seal the request, launch ``--elevated-apply`` behind ONE prompt,
+      read the result. A seal that fails (``elevation.SealUnavailable``: a network logon with no credentials to seal
+      with) is ``SEAL_UNAVAILABLE``, never launched. Any other handshake failure still RAISES ``OSError`` /
+      ``RuntimeError`` / ``ValueError``, which every caller already catches as "could not start".
+
+    ``timeout_s`` ``None`` keeps :data:`_ELEV_TIMEOUT_S`. The handshake files are always cleaned up here.
+    """
+    if runs_ops_directly():
+        from src.scheduler import elevated_apply
+
+        budget = _ELEV_TIMEOUT_S if timeout_s is None else timeout_s
+        logger.info("This session is already elevated; making the change directly (no permission prompt).")
+        try:
+            result = task_com.bounded(
+                lambda: elevated_apply.run_in_process(payload), timeout_s=budget, label="elevated change"
+            )
+        except task_com.BoundedTimeout:
+            return ElevatedRun(ElevationOutcome(ElevationResult.TIMEOUT), direct=True)
+        return ElevatedRun(ElevationOutcome(ElevationResult.COMPLETED, exit_code=0), result, direct=True)
+
+    req_path: Path | None = None
+    res_path: Path | None = None
+    try:
+        try:
+            req_path = elevation.write_request(payload)
+        except elevation.SealUnavailable:
+            logger.error(
+                "The change could not be prepared for the permission prompt in this Windows session "
+                "(remote PowerShell or SSH?); run DistrictSync from an elevated session."
+            )
+            return ElevatedRun(ElevationOutcome(ElevationResult.SEAL_UNAVAILABLE))
+        res_path = req_path.with_suffix(".res")
+        if timeout_s is None:
+            outcome = run_elevated_child(req_path, res_path)
+        else:
+            outcome = run_elevated_child(req_path, res_path, timeout_s=timeout_s)
+        if outcome.result is not ElevationResult.COMPLETED:
+            return ElevatedRun(outcome)
+        return ElevatedRun(outcome, elevation.read_result(res_path))
+    finally:
+        _cleanup_handshake(req_path, res_path)
+
+
 def _map_pre_consent_failure(outcome: ElevationOutcome) -> str | None:
-    """Map a DECLINED / LAUNCH_FAILED outcome to its canonical message, else None.
+    """Map a DECLINED / LAUNCH_FAILED / SEAL_UNAVAILABLE outcome to its canonical message, else None.
 
     Deliberately does NOT handle TIMEOUT: a timeout is only reachable AFTER UAC consent, so
     the terminated child may already have registered/removed the task — the register/delete
@@ -781,6 +864,8 @@ def _map_pre_consent_failure(outcome: ElevationOutcome) -> str | None:
         return _MSG_UAC_DECLINED
     if outcome.result is ElevationResult.LAUNCH_FAILED:
         return _MSG_ELEVATION_LAUNCH_FAILED
+    if outcome.result is ElevationResult.SEAL_UNAVAILABLE:
+        return _MSG_ELEVATED_SHELL_REQUIRED
     return None
 
 
@@ -961,15 +1046,11 @@ def _register_elevated(
         "wake_to_run": wake_to_run,
     }
     logger.info("Registering scheduled task '%s' via one-time elevation (UAC).", task_name)
-    # req_path/res_path are None until write_request succeeds so the finally cleans the
-    # DPAPI-sealed file the moment it exists — a build/launch error can't strand it until
-    # the 1h sweep (security F2).
-    req_path: Path | None = None
-    res_path: Path | None = None
+    # DSYNC-119: the seam seals + launches (or, already elevated, runs the op in process) and
+    # cleans the DPAPI-sealed file the moment it exists in its own finally (security F2).
     try:
-        req_path = elevation.write_request(payload)
-        res_path = req_path.with_suffix(".res")
-        outcome = _run_elevated_child(req_path, res_path)
+        run = run_elevated_op(payload)
+        outcome = run.outcome
 
         fail = _map_pre_consent_failure(outcome)
         if fail is not None:
@@ -986,7 +1067,7 @@ def _register_elevated(
                 requested_kind=kind,
             )
 
-        result = elevation.read_result(res_path)
+        result = run.result
         if result is None:
             logger.error("Elevated registration of '%s' produced no readable result.", task_name)
             return _confirm_registration(
@@ -1028,8 +1109,6 @@ def _register_elevated(
         # same pre-consent shape, so all three are caught here. The detail is not
         # admin-actionable, so the canonical generic is returned; the log line is the record.
         return _fail(task_name, task_com.MSG_OPERATION_FAILED, verb="register")
-    finally:
-        _cleanup_handshake(req_path, res_path)
 
 
 def delete_task_elevated(task_name: str) -> tuple[bool, str]:
@@ -1047,13 +1126,10 @@ def delete_task_elevated(task_name: str) -> tuple[bool, str]:
     without the leg the sentinel would collapse into a detail-free floor.
     """
     task_name = validate_task_name(task_name)
-    req_path: Path | None = None
-    res_path: Path | None = None
     try:
-        req_path = elevation.write_request({"op": "delete", "task_name": task_name})
-        res_path = req_path.with_suffix(".res")
         logger.info("Removing scheduled task '%s' via one-time elevation (UAC).", task_name)
-        outcome = _run_elevated_child(req_path, res_path)
+        run = run_elevated_op({"op": "delete", "task_name": task_name})
+        outcome = run.outcome
 
         fail = _map_pre_consent_failure(outcome)
         if fail is not None:
@@ -1063,7 +1139,7 @@ def delete_task_elevated(task_name: str) -> tuple[bool, str]:
                 task_name, on_unconfirmed=_MSG_ELEVATION_REMOVE_UNCONFIRMED, path_label="Elevated removal"
             )
 
-        result = elevation.read_result(res_path)
+        result = run.result
         if result is None:
             # The child wrote nothing — a read-back can still tell us whether it was removed.
             return _confirm_removal(
@@ -1093,8 +1169,6 @@ def delete_task_elevated(task_name: str) -> tuple[bool, str]:
         # register-path twin above) — the detail is not admin-actionable, so the canonical
         # generic is returned and the anchored line is the record.
         return _fail(task_name, task_com.MSG_OPERATION_FAILED, verb="remove")
-    finally:
-        _cleanup_handshake(req_path, res_path)
 
 
 @dataclass(frozen=True)

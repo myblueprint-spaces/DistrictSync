@@ -287,9 +287,14 @@ def _no_real_uac(monkeypatch: pytest.MonkeyPatch) -> None:
     override this seam themselves; the elevation-flow tests replace
     ``run_elevated_powershell`` entirely. Inert on non-Windows (the real call is guarded).
     """
-    from src.scheduler import elevation
+    from src.scheduler import elevation, windows
 
     monkeypatch.setattr(elevation, "_shell_execute_runas", lambda file, params: (0, 1223))
+    # DSYNC-119: an ALREADY-elevated process runs elevated ops IN PROCESS (``windows.run_elevated_op``). GitHub's
+    # Windows runners (and an admin dev prompt) ARE elevated, so without this every test that drives the UAC seams
+    # would instead run a real op in-process. Pinned to the UAC path; tests/test_elevated_session_direct.py
+    # re-points it to the real predicate and mocks ``is_elevated``.
+    monkeypatch.setattr(windows, "runs_ops_directly", lambda: False)
 
 
 @pytest.fixture(autouse=True)

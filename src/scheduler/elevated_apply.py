@@ -41,6 +41,11 @@ the privileged half, and a request file is attacker-influencable in ways argv is
 The password exists in this process only as the payload field handed to
 ``task_com.register_task_definition`` (an in-process BSTR to ``RegisterTaskDefinition``) —
 never argv, never env, never the result, and there is no logger here to leak it to.
+
+**The same dispatch, in process (DSYNC-119).** When the parent is ALREADY elevated, ``windows.run_elevated_op``
+skips the child and the DPAPI seal entirely and calls :func:`run_in_process`, which runs THIS module's
+:func:`_dispatch` into an in-memory sink through the same :func:`_write_result`. One body for both paths: the ops,
+their re-validation, refusals and floor cannot drift between "elevated child" and "elevated parent".
 """
 
 from __future__ import annotations
@@ -89,8 +94,20 @@ CHILD_REFUSALS: tuple[str, ...] = (
 )
 
 
+class _MemoryResult:
+    """The in-process result sink (DSYNC-119): what the child would have written, kept in memory instead.
+
+    The direct path (an ALREADY-elevated parent, :func:`run_in_process`) runs the very same :func:`_dispatch` the
+    child runs, and every result goes through the very same :func:`_write_result`, so the two paths cannot drift in
+    shape and the refusal-vocabulary scan over ``_write_result`` calls still sees every refusal.
+    """
+
+    def __init__(self) -> None:
+        self.value: dict[str, object] | None = None
+
+
 def _write_result(
-    res_path: Path,
+    res_path: Path | _MemoryResult,
     ok: bool,
     message: str = "",
     *,
@@ -114,6 +131,10 @@ def _write_result(
     if access_kept:  # DSYNC-116: a NEW grant the move could not take back (one boolean; no account)
         result["access_kept"] = True
     payload = json.dumps(result)
+    if isinstance(res_path, _MemoryResult):
+        # Through JSON exactly as the parent's ``read_result`` would see the file: the same types, no aliasing.
+        res_path.value = json.loads(payload)
+        return
     tmp = res_path.with_name(res_path.name + ".tmp")
     tmp.write_text(payload, encoding="utf-8")
     os.replace(tmp, res_path)
@@ -137,7 +158,7 @@ def _apply(req_path: Path, res_path: Path) -> int:
     # Lazy, like every other import here: ``provisioning`` imports ``windows``, which
     # imports THIS module for the cross-SID sentinel, so a module-level import would close
     # the cycle at whichever of the three got imported first.
-    from src.scheduler import elevation, provisioning, task_com
+    from src.scheduler import elevation
 
     # --- read + unseal the request (fail closed at every rung) ----------------------
     try:
@@ -174,6 +195,39 @@ def _apply(req_path: Path, res_path: Path) -> int:
         _write_result(res_path, False, _MSG_REQUEST_UNREADABLE)
         return 0
 
+    _dispatch(payload, res_path)
+    return 0
+
+
+def run_in_process(payload: dict[str, object]) -> dict[str, object]:
+    """Run ONE op in THIS process; return the result the child would have written (DSYNC-119). Total.
+
+    Reached only from ``windows.run_elevated_op`` when the parent is ALREADY elevated (an elevated prompt, or a
+    remote PowerShell / SSH session as an administrator). The parent already holds the rights, so there is no UAC
+    child and no DPAPI-sealed request, which matters: over a network logon the seal itself fails.
+
+    The payload goes through JSON first, so the op sees exactly what the child would have unsealed. Everything after
+    that is the child's own :func:`_dispatch`, with its re-validation, refusals and floor. The password stays an
+    in-memory field of the payload: never argv, never env, and nothing here logs.
+    """
+    sink = _MemoryResult()
+    try:
+        decoded = json.loads(json.dumps(payload))
+        if isinstance(decoded, dict):
+            _dispatch(decoded, sink)
+        else:
+            _write_result(sink, False, _MSG_REQUEST_UNREADABLE)
+    except Exception:  # noqa: BLE001 - the child's floor, in process: a refusal beats a traceback
+        _write_result(sink, False, _MSG_CHILD_FLOOR)
+    if sink.value is None:
+        _write_result(sink, False, _MSG_CHILD_FLOOR)
+    return sink.value or {"ok": False, "message": _MSG_CHILD_FLOOR}
+
+
+def _dispatch(payload: dict[str, object], res_path: Path | _MemoryResult) -> None:
+    """Run the op ``payload`` names and write its result: ONE body for the child and :func:`run_in_process`."""
+    from src.scheduler import provisioning, task_com
+
     # --- dispatch (re-validating EVERYTHING in the privileged half) ------------------
     op = payload.get("op")
     check: dict[str, object] | None = None
@@ -209,30 +263,29 @@ def _apply(req_path: Path, res_path: Path) -> int:
                 check=moved.wire(),
                 access_kept=moved.access_kept,
             )
-            return 0
+            return
         else:
             _write_result(res_path, False, _MSG_REQUEST_UNREADABLE)
-            return 0
+            return
     except provisioning.ProvisionRefused as exc:
         # A BOUNDED step id (plus an icacls exit code where one exists) and nothing else —
         # never a resolved path, never stderr, never either of the two passwords the
         # provision payload can carry. Ordered ABOVE the task_com rung only for clarity;
         # the two exception types are unrelated.
         _write_result(res_path, False, exc.message)
-        return 0
+        return
     except task_com.TaskComError as exc:
         _write_result(res_path, False, exc.message)
-        return 0
+        return
     except ImportError:
         _write_result(res_path, False, task_com.MSG_COM_UNAVAILABLE)
-        return 0
+        return
     except ValueError:
         # A validator refusal — the payload asked for something the app never asks for.
         _write_result(res_path, False, _MSG_REQUEST_INVALID)
-        return 0
+        return
 
     _write_result(res_path, True, check=check, batch_right=batch)
-    return 0
 
 
 def _schedule_check(payload: dict[str, object]) -> dict[str, object] | None:

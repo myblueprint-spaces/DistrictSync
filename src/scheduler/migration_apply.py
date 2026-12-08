@@ -40,7 +40,7 @@ from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
-from src.scheduler import migration, migration_move
+from src.scheduler import elevation, migration, migration_move
 from src.scheduler.migration_move import MoveStage
 from src.scheduler.schedule_check import ScheduleCheck
 from src.scheduler.task_com import (
@@ -145,6 +145,10 @@ NOT_RUN = "The change did not start ({reason}), so nothing was changed."
 NOT_RUN_REASONS: dict[str, str] = {
     "declined": "the Windows permission prompt was declined",
     "launch_failed": "Windows did not show the permission prompt",
+    # DSYNC-119: not elevated, and the request could not be sealed for the prompt (remote PowerShell or SSH).
+    "needs_elevated_shell": (
+        "this session cannot hand the change to the Windows permission prompt. " + elevation.ELEVATED_SHELL_ADVICE
+    ),
     "different_account": "the permission prompt was answered by a different administrator",
     "unavailable": "the request could not be prepared; see the log",
     "refused": "the elevated step refused the request; see the log",
@@ -564,28 +568,28 @@ def _uninstall(update_exe: Path) -> int:
 
 
 def _elevate(payload: dict[str, object]) -> ChildAnswer:
-    """ONE elevated ``migrate_nightly`` op through the existing handshake (``elevation`` + ``windows``). Never raises.
+    """ONE elevated ``migrate_nightly`` op through the ONE elevation seam (``windows.run_elevated_op``). Never raises.
 
-    The password rides only the DPAPI-sealed request file; the child's argv is the two handshake paths.
+    Not elevated: the password rides only the DPAPI-sealed request file; the child's argv is the two handshake paths.
+    Already elevated (DSYNC-119): the op runs in this process and the password never leaves memory.
     """
-    from src.scheduler import elevation, windows
+    from src.scheduler import windows
     from src.scheduler.elevated_apply import DIFFERENT_ACCOUNT_SENTINEL
     from src.scheduler.elevation import ElevationResult
 
-    req_path: Path | None = None
-    res_path: Path | None = None
     try:
         logger.info("Moving the nightly to this copy via one-time elevation (UAC).")
-        req_path = elevation.write_request(payload)
-        res_path = req_path.with_suffix(".res")
-        outcome = windows.run_elevated_child(req_path, res_path, timeout_s=migration_move.CHILD_BUDGET_S)
+        run = windows.run_elevated_op(payload, timeout_s=migration_move.CHILD_BUDGET_S)
+        outcome = run.outcome
+        if outcome.result is ElevationResult.SEAL_UNAVAILABLE:
+            return ChildAnswer(AnswerKind.NOT_RUN, reason="needs_elevated_shell")
         if outcome.result is ElevationResult.DECLINED:
             return ChildAnswer(AnswerKind.NOT_RUN, reason="declined")
         if outcome.result is ElevationResult.LAUNCH_FAILED:
             return ChildAnswer(AnswerKind.NOT_RUN, reason="launch_failed")
         if outcome.result is ElevationResult.TIMEOUT:
             return ChildAnswer(AnswerKind.UNCONFIRMED)
-        result = elevation.read_result(res_path)
+        result = run.result
         if result is None:
             return ChildAnswer(AnswerKind.UNCONFIRMED)
         message = str(result.get("message", ""))
@@ -613,8 +617,6 @@ def _elevate(payload: dict[str, object]) -> ChildAnswer:
     except (OSError, RuntimeError, ValueError) as exc:
         logger.error("Could not prepare the move (%s).", type(exc).__name__)
         return ChildAnswer(AnswerKind.NOT_RUN, reason="unavailable")
-    finally:
-        windows._cleanup_handshake(req_path, res_path)  # the handshake files only; best-effort, swept within the hour
 
 
 # --------------------------------------------------------------------------- #
