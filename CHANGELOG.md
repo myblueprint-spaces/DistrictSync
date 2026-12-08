@@ -47,6 +47,19 @@ Per-release download links and auto-generated commit notes live on the
 
 ### Fixed
 
+- **Setting up a server over remote PowerShell or SSH now works.** On Server Core managed over remote
+  PowerShell (WinRM) or SSH, `DistrictSync.exe --machine-setup` stopped with "Could not start the shared-settings
+  change", and every later step was refused because the computer was not set up. When you run DistrictSync from an
+  administrator session (an elevated PowerShell or command prompt, or a remote PowerShell or SSH session as an
+  administrator), it now makes the change with no permission prompt: machine setup, `--schedule-register`,
+  `--schedule-remove`, `--migrate --apply` and the update setting. The change runs in a separate background
+  process, so pressing Ctrl+C or closing the window cannot stop it halfway, and neither can a dropped remote
+  session where Windows lets that process leave the session (otherwise DistrictSync warns you to keep the session
+  open). If the change takes longer than expected, DistrictSync lets it finish and says to check again in a few
+  minutes; if another DistrictSync change is still running, it starts nothing and says to wait for it.
+  From a session that is not elevated and cannot show the permission prompt, it now says to run DistrictSync.exe
+  from an elevated PowerShell or command prompt, or to connect as an administrator, and exits 1. DistrictSync still
+  never asks to run as administrator by itself (DSYNC-119).
 - **`--migrate --apply` no longer says an old copy it removed was "left where it is".** When the nightly ran the
   copy installed for the signed-in Windows account (`DistrictSync-Setup.exe`), the report said that copy was removed
   and then also said the old program was left in place. The "Left" line now follows what the old program was: a

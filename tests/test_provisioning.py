@@ -200,7 +200,7 @@ def rig(monkeypatch, machine_root):
     monkeypatch.setattr(provisioning, "_read_grant_ledger_value", _read_ledger)
     monkeypatch.setattr(provisioning, "_write_grant_ledger_value", _write_ledger)
     monkeypatch.setattr(provisioning, "_dacl_entries", _dacl)
-    monkeypatch.setattr(provisioning, "current_run_as_user", lambda: "CORP\\jane")
+    monkeypatch.setattr(provisioning, "token_account", lambda: "CORP\\jane")
     monkeypatch.setattr(paths_module, "assert_machine_dir_trusted", _verify)
     monkeypatch.setattr(paths_module, "assert_no_open_aces", _verify)
     monkeypatch.setattr(paths_module, "_machine_switch_on", lambda: False)
@@ -1031,7 +1031,7 @@ class TestRemoveRevokesWhatWasRecorded:
     ):
         _register_as(source_profile, "CORP\\svc", PrincipalKind.PASSWORD)
         rig.ledger = [_SETUP_SID, _PRINCIPAL_SID]
-        monkeypatch.setattr(provisioning, "current_run_as_user", lambda: "CORP\\other")
+        monkeypatch.setattr(provisioning, "token_account", lambda: "CORP\\other")
         with pytest.raises(provisioning.ProvisionRefused):
             _remove_as("CORP\\svc", PrincipalKind.PASSWORD)
         assert rig.aces(machine_root, _SETUP_SID) == [(0, _OICI, _M, _SETUP_SID)]
@@ -1588,7 +1588,7 @@ class TestRealCreateWithSddl:
 
         from src.utils.helpers import system_binary
 
-        me = provisioning._account_sid(provisioning.current_run_as_user())
+        me = provisioning._account_sid(provisioning.token_account())
         root = tmp_path / "DistrictSync"
         runs = root / "runs"
         provisioning._create_directory_with_sddl(
@@ -1617,7 +1617,7 @@ class TestRealCreateWithSddl:
         assert "(M)" in runs_out
 
     def test_a_second_create_is_error_already_exists(self, tmp_path):
-        me = provisioning._account_sid(provisioning.current_run_as_user())
+        me = provisioning._account_sid(provisioning.token_account())
         root = tmp_path / "DistrictSync"
         sddl = provisioning._machine_root_sddl(setup_sid=me, principal_sid="S-1-5-20", owner_sid=me)
         provisioning._create_directory_with_sddl(root, sddl)
@@ -1628,7 +1628,7 @@ class TestRealCreateWithSddl:
         """The measurement that killed strip-then-verify: a zero-ACE DACL makes both fail."""
         import shutil
 
-        me = provisioning._account_sid(provisioning.current_run_as_user())
+        me = provisioning._account_sid(provisioning.token_account())
         root = tmp_path / "DistrictSync"
         provisioning._create_directory_with_sddl(
             root, provisioning._machine_root_sddl(setup_sid=me, principal_sid="S-1-5-20", owner_sid=me)

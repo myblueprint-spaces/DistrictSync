@@ -620,6 +620,9 @@ _PROVISION_OUTCOME_CANONICAL: dict[ProvisionOutcome, str] = {
     ProvisionOutcome.LAUNCH_FAILED: windows._MSG_ELEVATION_LAUNCH_FAILED,
     ProvisionOutcome.UNCONFIRMED: windows._MSG_ELEVATION_TIMEOUT,
     ProvisionOutcome.DIFFERENT_ACCOUNT: windows._MSG_DIFFERENT_ACCOUNT,
+    ProvisionOutcome.NEEDS_ELEVATED_SHELL: windows._MSG_ELEVATED_SHELL_REQUIRED,  # DSYNC-119
+    ProvisionOutcome.BUSY: windows._MSG_OP_BUSY,  # DSYNC-119 review 2
+    ProvisionOutcome.STILL_RUNNING: windows._MSG_STILL_RUNNING,
 }
 # The headline over a REFUSED attempt (2026-09-17). Deliberately says what did not happen and
 # claims nothing about whether a task exists: the account-switch refusal renders over a nightly

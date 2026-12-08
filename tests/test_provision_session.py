@@ -29,7 +29,7 @@ import pytest
 
 from src.config.app_config import AppConfig, ConfigLoadState, SettingsOverwriteRefused, config_file_path
 from src.history import store
-from src.scheduler import provision_session
+from src.scheduler import elevation, provision_session
 from src.scheduler.elevation import ElevationOutcome, ElevationResult
 from src.scheduler.task_com import Principal, PrincipalKind
 from src.utils import paths as paths_module
@@ -424,7 +424,7 @@ class TestMovedFence:
 def _child(monkeypatch, *, result: ElevationResult, payload: dict | None = None) -> list[dict]:
     """Drive the elevated child seam. NOTHING here shows a UAC prompt."""
     sent: list[dict] = []
-    real_write = provision_session.elevation.write_request
+    real_write = elevation.write_request
 
     def _write(request: dict) -> Path:
         sent.append(dict(request))
@@ -440,9 +440,9 @@ def _child(monkeypatch, *, result: ElevationResult, payload: dict | None = None)
     # owner-only DACL shells out to ``icacls``. Both work on Windows and raise on CI's Linux
     # leg — the same blind spot that reddened PR #129 and #132, in its third form. Stubbed
     # exactly as ``tests/test_scheduler_elevation.py`` stubs them.
-    monkeypatch.setattr(provision_session.elevation, "protect_blob", lambda raw: b"sealed:" + raw)
-    monkeypatch.setattr(provision_session.elevation, "_set_owner_only_dacl", lambda path: None)
-    monkeypatch.setattr(provision_session.elevation, "write_request", _write)
+    monkeypatch.setattr(elevation, "protect_blob", lambda raw: b"sealed:" + raw)
+    monkeypatch.setattr(elevation, "_set_owner_only_dacl", lambda path: None)
+    monkeypatch.setattr(elevation, "write_request", _write)
     monkeypatch.setattr(provision_session.windows, "run_elevated_child", _run)
     return sent
 
@@ -506,7 +506,7 @@ class TestRequestAccess:
 
     def test_a_pre_consent_failure_is_unavailable_never_granted(self, monkeypatch):
         monkeypatch.setattr(
-            provision_session.elevation,
+            elevation,
             "write_request",
             lambda payload: (_ for _ in ()).throw(OSError("the profile is locked")),
         )
@@ -899,7 +899,7 @@ class TestRequestProvision:
     def test_a_pre_consent_failure_is_unavailable_never_provisioned(self, monkeypatch, caplog):
         _store(monkeypatch)
         monkeypatch.setattr(
-            provision_session.elevation,
+            elevation,
             "write_request",
             lambda payload: (_ for _ in ()).throw(OSError("the profile is locked")),
         )

@@ -24,6 +24,7 @@ from __future__ import annotations
 import sys
 from dataclasses import dataclass
 
+from src.scheduler.elevation import ELEVATED_SHELL_ADVICE, OP_BUSY_ADVICE, STILL_RUNNING_ADVICE
 from src.scheduler.provision_session import GrantOutcome
 from src.utils.paths import MachineScopeRefusedReason
 
@@ -90,6 +91,16 @@ LAUNCH_FAILED_DETAIL = (
     "administrator will need to open DistrictSync once themselves."
 )
 
+#: DSYNC-119: not elevated, and this session cannot seal the request for the prompt (remote PowerShell / SSH).
+NEEDS_ELEVATED_SHELL_HEADLINE = "This session cannot show the permission prompt"
+NEEDS_ELEVATED_SHELL_DETAIL = f"Nothing was changed. {ELEVATED_SHELL_ADVICE}"
+
+#: DSYNC-119 review 2 (M1): another elevated change holds the lock, or the direct change outran the wait.
+BUSY_HEADLINE = "Another DistrictSync change is still running"
+BUSY_DETAIL = f"Nothing was changed. {OP_BUSY_ADVICE}"
+STILL_RUNNING_HEADLINE = "The change is still running"
+STILL_RUNNING_DETAIL = STILL_RUNNING_ADVICE
+
 UNAVAILABLE_HEADLINE = "DistrictSync could not ask for permission"
 UNAVAILABLE_DETAIL = "Nothing was changed. The details are in the log — send it to support."
 
@@ -115,6 +126,11 @@ _FAILURE_COPY: dict[GrantOutcome, GrantCopy] = {
     GrantOutcome.UNCONFIRMED: GrantCopy(UNCONFIRMED_HEADLINE, UNCONFIRMED_DETAIL, RETRY_LABEL),
     GrantOutcome.LAUNCH_FAILED: GrantCopy(LAUNCH_FAILED_HEADLINE, LAUNCH_FAILED_DETAIL, RETRY_LABEL),
     GrantOutcome.UNAVAILABLE: GrantCopy(UNAVAILABLE_HEADLINE, UNAVAILABLE_DETAIL, RETRY_LABEL),
+    GrantOutcome.NEEDS_ELEVATED_SHELL: GrantCopy(
+        NEEDS_ELEVATED_SHELL_HEADLINE, NEEDS_ELEVATED_SHELL_DETAIL, RETRY_LABEL
+    ),
+    GrantOutcome.BUSY: GrantCopy(BUSY_HEADLINE, BUSY_DETAIL, RETRY_LABEL),
+    GrantOutcome.STILL_RUNNING: GrantCopy(STILL_RUNNING_HEADLINE, STILL_RUNNING_DETAIL, RETRY_LABEL),
 }
 
 # The refusals an added ace can fix. Everything else describes a folder whose owner,

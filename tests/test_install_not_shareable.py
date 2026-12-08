@@ -20,7 +20,7 @@ from unittest.mock import patch
 
 import pytest
 
-from src.scheduler import elevated_apply, provision_session, task_com, windows
+from src.scheduler import elevated_apply, elevation, provision_session, provisioning, task_com, windows
 from src.scheduler.provision_session import ProvisionOutcome, request_provision
 from src.scheduler.task_com import Principal, PrincipalKind
 from src.ui_flet import setup_errors
@@ -45,6 +45,15 @@ def _installed_layout(tmp_path: Path) -> Path:
     exe = root / "current" / "DistrictSync.exe"
     exe.write_bytes(b"")
     return exe
+
+
+_SIDS = {"pc\\admin": "S-1-5-21-9-9-9-500", _SERVICE.lower(): "S-1-5-21-9-9-9-1107"}
+
+
+def _token_is(monkeypatch: pytest.MonkeyPatch, account: str) -> None:
+    """The elevated child's token is ``account`` (the floor compares SIDs, DSYNC-119 review L3)."""
+    monkeypatch.setattr(provisioning, "account_sid", lambda name: _SIDS[name.lower()])
+    monkeypatch.setattr(provisioning, "token_sid", lambda: _SIDS[account.lower()])
 
 
 def _portable(tmp_path: Path) -> Path:
@@ -151,7 +160,7 @@ class TestThePrePromptProvisioningRefusal:
     def test_refused_before_the_account_lookup_and_before_any_prompt(self, tmp_path, principal):
         with (
             patch.object(provision_session, "_resolve_before_prompt") as lookup,
-            patch.object(provision_session.elevation, "run_elevated") as prompt,
+            patch.object(elevation, "run_elevated") as prompt,
         ):
             attempt = self._provision(_installed_layout(tmp_path), principal)
         assert attempt.outcome is ProvisionOutcome.INSTALL_NOT_SHAREABLE
@@ -192,7 +201,7 @@ class TestThePrivilegedHalfRefusesToo:
         }
 
     def test_a_foreign_principal_against_a_per_user_copy_is_refused(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(windows, "current_run_as_user", lambda: "PC\\admin")
+        _token_is(monkeypatch, "PC\\admin")
         payload = self._payload(_installed_layout(tmp_path), kind=PrincipalKind.PASSWORD, user=_SERVICE, password="pw")
         with (
             patch.object(task_com, "register_task_definition") as reg,
@@ -202,12 +211,12 @@ class TestThePrivilegedHalfRefusesToo:
         reg.assert_not_called()
 
     def test_positive_twin_the_signed_in_account_and_the_single_file_exe_still_register(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(windows, "current_run_as_user", lambda: _SERVICE)
+        _token_is(monkeypatch, _SERVICE)
         own = self._payload(_installed_layout(tmp_path), kind=PrincipalKind.PASSWORD, user=_SERVICE, password="pw")
         with patch.object(task_com, "register_task_definition") as reg:
             elevated_apply._do_register(own)
         assert reg.call_count == 1
-        monkeypatch.setattr(windows, "current_run_as_user", lambda: "PC\\admin")
+        _token_is(monkeypatch, "PC\\admin")
         loose = self._payload(_portable(tmp_path), kind=PrincipalKind.PASSWORD, user=_SERVICE, password="pw")
         with patch.object(task_com, "register_task_definition") as reg:
             elevated_apply._do_register(loose)
@@ -263,7 +272,7 @@ class TestTheProfileRoots:
 
 class TestTheProvisionOpRefusesBeforeAnyChange:
     def test_a_foreign_principal_against_a_per_user_copy_never_reaches_apply_provision(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(windows, "current_run_as_user", lambda: r"PC\admin")
+        _token_is(monkeypatch, r"PC\admin")
         payload = {
             "op": "provision",
             "task_name": "DistrictSync_Daily",
@@ -278,8 +287,6 @@ class TestTheProvisionOpRefusesBeforeAnyChange:
             "wake_to_run": True,
             "source_data_dir": str(tmp_path / "profile"),
         }
-        from src.scheduler import provisioning
-
         with (
             patch.object(provisioning, "apply_provision") as apply,
             pytest.raises(ValueError, match="per-user installed copy"),

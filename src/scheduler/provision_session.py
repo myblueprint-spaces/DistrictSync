@@ -29,7 +29,6 @@ Four jobs:
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import os
 import re
@@ -40,7 +39,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from src.config.app_config import CONFIG_FILENAME
-from src.scheduler import elevation, provisioning, schedule_check, task_com, windows
+from src.scheduler import provisioning, schedule_check, task_com, windows
 from src.scheduler.elevated_apply import DIFFERENT_ACCOUNT_SENTINEL
 from src.scheduler.elevation import ElevationResult
 from src.scheduler.provisioning import (
@@ -409,6 +408,16 @@ class ProvisionOutcome(StrEnum):
     # Plan 0055 G0 - PRE-UAC: the program is a per-user installed copy, which the account being
     # provisioned for cannot read. Nothing is asked of Windows and no prompt is shown.
     INSTALL_NOT_SHAREABLE = "install_not_shareable"
+    # DSYNC-119 - NOT elevated, and the request could not be sealed for the permission prompt (remote
+    # PowerShell or SSH: a network logon has no credentials to seal with). Nothing was launched; the
+    # copy says to run DistrictSync from an elevated session (``elevation.ELEVATED_SHELL_ADVICE``).
+    NEEDS_ELEVATED_SHELL = "needs_elevated_shell"
+    # DSYNC-119 review 2 (M1): another elevated DistrictSync change holds the lock, so this one never started.
+    BUSY = "busy"
+    # DSYNC-119 review 2 (M1): the DIRECT child (an already-elevated session) outran the wait and was left to finish;
+    # "check again in a few minutes", never "run it again" (a retry would race it). The UAC path's timeout stays
+    # UNCONFIRMED (that child is terminated).
+    STILL_RUNNING = "still_running"
 
 
 def _lookup_outcome(winerror: int | None) -> ProvisionOutcome:
@@ -605,27 +614,35 @@ def request_update_mode(update_mode: str) -> ProvisionAttempt:
 
 
 def _elevate_and_read(payload: dict[str, object], *, wants_check: bool) -> ProvisionAttempt:
-    """Run one provisioning request in the elevated child and read its bounded result. Never raises."""
-    req_path: Path | None = None
-    res_path: Path | None = None
+    """Run one provisioning request through the ONE elevation seam and read its bounded result. Never raises.
+
+    ``windows.run_elevated_op`` decides direct (already elevated) vs the UAC child (DSYNC-119); the mapping below is
+    the same on both paths.
+    """
     try:
         logger.info("Setting this computer up for shared DistrictSync settings via one-time elevation (UAC).")
-        req_path = elevation.write_request(payload)
-        res_path = req_path.with_suffix(".res")
-        outcome = windows.run_elevated_child(req_path, res_path)
+        run = windows.run_elevated_op(payload)
+        outcome = run.outcome
 
+        if outcome.result is ElevationResult.SEAL_UNAVAILABLE:
+            return ProvisionAttempt(outcome=ProvisionOutcome.NEEDS_ELEVATED_SHELL)
+        if outcome.result is ElevationResult.BUSY:
+            return ProvisionAttempt(outcome=ProvisionOutcome.BUSY)
         if outcome.result is ElevationResult.DECLINED:
             return ProvisionAttempt(outcome=ProvisionOutcome.DECLINED)
         if outcome.result is ElevationResult.LAUNCH_FAILED:
             return ProvisionAttempt(outcome=ProvisionOutcome.LAUNCH_FAILED)
         if outcome.result is ElevationResult.TIMEOUT:
-            # Post-consent, and the child is TERMINATED — it may have completed every step,
+            # Post-consent: the UAC child is terminated, the direct child (DSYNC-119) left to finish; either may
+            # have completed every step,
             # including the commit. Its own result file is not evidence of anything here
             # (``request_access`` makes the same refusal for the same reason), so the answer
-            # is UNCONFIRMED and ``complete_handover``'s switch read settles it.
-            return ProvisionAttempt(outcome=ProvisionOutcome.UNCONFIRMED)
+            # is UNCONFIRMED and ``complete_handover``'s switch read settles it. A direct child is still running.
+            return ProvisionAttempt(
+                outcome=ProvisionOutcome.STILL_RUNNING if run.direct else ProvisionOutcome.UNCONFIRMED
+            )
 
-        result = elevation.read_result(res_path)
+        result = run.result
         if result is None:
             return ProvisionAttempt(outcome=ProvisionOutcome.UNCONFIRMED)
         if result.get("ok"):
@@ -647,13 +664,6 @@ def _elevate_and_read(payload: dict[str, object], *, wants_check: bool) -> Provi
         # "nothing happened".
         logger.error("Could not start the shared-settings change (%s).", type(exc).__name__)
         return ProvisionAttempt(outcome=ProvisionOutcome.UNAVAILABLE)
-    finally:
-        for path in (req_path, res_path):
-            if path is not None:
-                # Best-effort, exactly as ``windows._cleanup_handshake`` is: an unremovable
-                # handshake file is swept by ``elevation.sweep_orphans`` within the hour.
-                with contextlib.suppress(OSError):
-                    path.unlink(missing_ok=True)
 
 
 #: The ONE schedule-check log line (DSYNC-33): the verdict NAME, the code through the one hex
@@ -768,6 +778,9 @@ class GrantOutcome(StrEnum):
     UNCONFIRMED = "unconfirmed"  # timed out, or wrote no readable result
     LAUNCH_FAILED = "launch_failed"  # Windows would not show the prompt at all
     UNAVAILABLE = "unavailable"  # the handshake could not even be built (or not Windows)
+    NEEDS_ELEVATED_SHELL = "needs_elevated_shell"  # DSYNC-119: not elevated and the request could not be sealed
+    BUSY = "busy"  # DSYNC-119 review 2: another elevated change holds the lock; this one never started
+    STILL_RUNNING = "still_running"  # DSYNC-119 review 2: the direct child outran the wait and was left to finish
 
 
 def request_access() -> GrantOutcome:
@@ -786,23 +799,24 @@ def request_access() -> GrantOutcome:
 
     Never raises: every failure is one of the bounded :class:`GrantOutcome` members.
     """
-    req_path: Path | None = None
-    res_path: Path | None = None
     try:
-        req_path = elevation.write_request({"op": "grant_current_user"})
-        res_path = req_path.with_suffix(".res")
-        outcome = windows.run_elevated_child(req_path, res_path)
+        run = windows.run_elevated_op({"op": "grant_current_user"})
+        outcome = run.outcome
 
+        if outcome.result is ElevationResult.SEAL_UNAVAILABLE:
+            return GrantOutcome.NEEDS_ELEVATED_SHELL
+        if outcome.result is ElevationResult.BUSY:
+            return GrantOutcome.BUSY
         if outcome.result is ElevationResult.DECLINED:
             return GrantOutcome.DECLINED
         if outcome.result is ElevationResult.LAUNCH_FAILED:
             return GrantOutcome.LAUNCH_FAILED
         if outcome.result is ElevationResult.TIMEOUT:
-            # Post-consent: the terminated child may have applied the ace. Unconfirmed is
-            # the honest answer, and the caller's retry is idempotent (an additive ace).
-            return GrantOutcome.UNCONFIRMED
+            # Post-consent: the child (terminated, or left to finish when direct) may have applied the ace. Unconfirmed is
+            # the honest answer, and the caller's retry is idempotent (an additive ace). A direct child is still running.
+            return GrantOutcome.STILL_RUNNING if run.direct else GrantOutcome.UNCONFIRMED
 
-        result = elevation.read_result(res_path)
+        result = run.result
         if result is None:
             return GrantOutcome.UNCONFIRMED
         if result.get("ok"):
@@ -819,13 +833,6 @@ def request_access() -> GrantOutcome:
         # as "nothing happened".
         logger.error("Could not ask Windows for permission to use the shared folder (%s).", type(exc).__name__)
         return GrantOutcome.UNAVAILABLE
-    finally:
-        for path in (req_path, res_path):
-            if path is not None:
-                # Best-effort, exactly as ``windows._cleanup_handshake`` is: an unremovable
-                # handshake file is swept by ``elevation.sweep_orphans`` within the hour.
-                with contextlib.suppress(OSError):
-                    path.unlink(missing_ok=True)
 
 
 # --------------------------------------------------------------------------- #
@@ -929,19 +936,25 @@ def request_removal_with_revoke(task_name: str, *, user: str, kind: PrincipalKin
     except ValueError:
         return RemovalAttempt(ok=False, message="", revoke=RevokeOutcome.FALL_BACK)
 
-    req_path: Path | None = None
-    res_path: Path | None = None
     try:
-        req_path = elevation.write_request(
-            {"op": "prune_principal", "task_name": task_name, "user": user, "kind": kind.value}
-        )
-        res_path = req_path.with_suffix(".res")
         logger.info(
             "Removing scheduled task '%s' and its account's access to the shared folder via one-time elevation (UAC).",
             task_name,
         )
-        outcome = windows.run_elevated_child(req_path, res_path)
+        run = windows.run_elevated_op(
+            {"op": "prune_principal", "task_name": task_name, "user": user, "kind": kind.value}
+        )
+        outcome = run.outcome
 
+        if outcome.result is ElevationResult.SEAL_UNAVAILABLE:
+            # DSYNC-119: nothing was launched, so nothing changed. The ordinary remove would hit the same wall for an
+            # elevated-registered task, so the admin is told how to run it rather than silently falling back.
+            return _removal(
+                windows._fail(task_name, windows._MSG_ELEVATED_SHELL_REQUIRED, verb="remove"),
+                RevokeOutcome.NOT_REVOKED,
+            )
+        if outcome.result is ElevationResult.BUSY:
+            return _removal(windows._fail(task_name, windows._MSG_OP_BUSY, verb="remove"), RevokeOutcome.NOT_REVOKED)
         if outcome.result is ElevationResult.DECLINED:
             return _removal(
                 windows._fail(task_name, windows._MSG_UAC_DECLINED, verb="remove"), RevokeOutcome.NOT_REVOKED
@@ -951,9 +964,10 @@ def request_removal_with_revoke(task_name: str, *, user: str, kind: PrincipalKin
                 windows._fail(task_name, windows._MSG_ELEVATION_LAUNCH_FAILED, verb="remove"), RevokeOutcome.NOT_REVOKED
             )
         if outcome.result is ElevationResult.TIMEOUT:
-            return _removal(_confirm(task_name), RevokeOutcome.NOT_REVOKED)
+            unconfirmed = windows._timeout_message(run, uac=windows._MSG_ELEVATION_REMOVE_UNCONFIRMED)
+            return _removal(_confirm(task_name, on_unconfirmed=unconfirmed), RevokeOutcome.NOT_REVOKED)
 
-        result = elevation.read_result(res_path)
+        result = run.result
         if result is None:
             return _removal(_confirm(task_name), RevokeOutcome.NOT_REVOKED)
         if result.get("ok"):
@@ -994,17 +1008,14 @@ def request_removal_with_revoke(task_name: str, *, user: str, kind: PrincipalKin
             "Could not prepare the access removal (%s); removing the nightly the ordinary way.", type(exc).__name__
         )
         return RemovalAttempt(ok=False, message="", revoke=RevokeOutcome.FALL_BACK)
-    finally:
-        for path in (req_path, res_path):
-            if path is not None:
-                with contextlib.suppress(OSError):
-                    path.unlink(missing_ok=True)
 
 
-def _confirm(task_name: str) -> tuple[bool, str]:
+def _confirm(task_name: str, *, on_unconfirmed: str | None = None) -> tuple[bool, str]:
     """The elevated remove's own read-back confirmation — the SAME function ``delete_task_elevated`` uses."""
     return windows._confirm_removal(
-        task_name, on_unconfirmed=windows._MSG_ELEVATION_REMOVE_UNCONFIRMED, path_label="Elevated removal"
+        task_name,
+        on_unconfirmed=on_unconfirmed or windows._MSG_ELEVATION_REMOVE_UNCONFIRMED,
+        path_label="Elevated removal",
     )
 
 

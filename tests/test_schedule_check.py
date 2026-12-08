@@ -32,7 +32,7 @@ from unittest.mock import patch
 
 import pytest
 
-from src.scheduler import elevated_apply, provision_session, provisioning, schedule_check, task_com
+from src.scheduler import elevated_apply, elevation, provision_session, provisioning, schedule_check, task_com
 from src.scheduler.elevation import ElevationResult
 from src.scheduler.schedule_check import (
     CHECK_EXIT_BAD_REQUEST,
@@ -1300,7 +1300,7 @@ class TestRemovalWithRevoke:
         def _boom(_payload):
             raise OSError("no profile")
 
-        monkeypatch.setattr(provision_session.elevation, "write_request", _boom)
+        monkeypatch.setattr(elevation, "write_request", _boom)
         assert self._remove().revoke is provision_session.RevokeOutcome.FALL_BACK
 
     def test_a_malformed_account_falls_back_without_a_prompt(self, monkeypatch):

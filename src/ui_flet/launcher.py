@@ -351,7 +351,13 @@ def main() -> None:  # pragma: no cover - view glue (ft.run + dialog)
                 return
             _show_error_dialog(MACHINE_SETUP_WINDOW_FALLBACK, log_folder=False)  # that button would create a profile
             return
-        migrate_legacy_data_dir()
+        # DSYNC-119 review F3: a window the USER started elevated skips the legacy migration and the orphan sweep
+        # (best-effort file work in user-writable places, which --elevated-apply is dispatched above main.py's
+        # preamble to avoid); the next unelevated start does both. The log sink is kept. Same rule as main._cli.
+        from src.scheduler.windows import skips_profile_housekeeping
+
+        if not skips_profile_housekeeping():
+            migrate_legacy_data_dir()
         # Resolve the data directory ONCE, before the sink opens inside it (plan 0049 D0)
         # — so the banner reports the profile this session will actually use, and a
         # machine-scope refusal surfaces in the dialog below instead of deep inside the
@@ -360,10 +366,11 @@ def main() -> None:  # pragma: no cover - view glue (ft.run + dialog)
         pin_data_dir()
         boot_profile()
 
-        # Best-effort sweep of any orphaned elevation-handshake files (D5) — never fatal.
-        from src.scheduler.elevation import sweep_orphans
+        # Best-effort sweep of any orphaned elevation-handshake files (D5) — never fatal. Skipped when elevated.
+        if not skips_profile_housekeeping():
+            from src.scheduler.elevation import sweep_orphans
 
-        sweep_orphans()
+            sweep_orphans()
 
         import flet as ft
 

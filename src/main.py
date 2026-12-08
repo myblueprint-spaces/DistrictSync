@@ -443,7 +443,21 @@ def _schedule_register(args: argparse.Namespace) -> int:
     password = _read_task_password(args, spec.account) if spec.needs_password else None
     code, message = headless.register(run_time=args.time or "", spec=spec, password=password, wake_to_run=args.wake)
     print(message)
+    _print_in_job_notice()
     return code
+
+
+def _print_in_job_notice() -> None:
+    """DSYNC-119 review 2 (M2): after an elevating command, ONE line when its direct child had to stay in the job.
+
+    That happens only in a remote session whose job forbids breakaway; there, ending the session can still stop a
+    change halfway, so the admin is told to keep it open. Printed after the command's own result, at most once.
+    """
+    from src.scheduler.windows import take_in_job_notice
+
+    notice = take_in_job_notice()
+    if notice is not None:
+        print(notice)
 
 
 def _configure(args: argparse.Namespace) -> int:
@@ -558,6 +572,7 @@ def _migrate_apply(args: argparse.Namespace) -> int:
     result = migration_apply.run(declared=declared, collect=collect, delivery_flags_given=bool(args.sftp_host))
     for line in result.lines:
         print(line)
+    _print_in_job_notice()
     return result.code
 
 
@@ -567,6 +582,7 @@ def _schedule_remove() -> int:
 
     code, message = headless.remove()
     print(message)
+    _print_in_job_notice()
     return code
 
 
@@ -589,6 +605,7 @@ def _machine_setup(args: argparse.Namespace) -> int:
     result = machine_setup.run(args.updates or policy.DEFAULT_UPDATE_MODE)
     for line in result.lines:
         print(line)
+    _print_in_job_notice()
     return result.code
 
 
@@ -811,11 +828,18 @@ def _cli(argv: list[str] | None) -> int:
             print(NOT_SET_UP_CLI)
             return 1
 
+    # DSYNC-119 review F3: a session the USER started elevated (an elevated prompt, WinRM / SSH as an administrator)
+    # skips the preamble's best-effort file work in user-writable places, the same work --elevated-apply is
+    # dispatched above for that reason: the legacy migration here and the orphan sweep below. The next unelevated
+    # start does both; until then ``user_data_dir`` reads the legacy profile in place. The log sink is kept.
+    from src.scheduler.windows import skips_profile_housekeeping
+
     # Relocate a legacy ~/.districtsync profile to the platform data dir BEFORE
     # configuring the log sink, so the log opens in the post-migration location.
     # Idempotent + failure-safe (falls back to the legacy dir on any error, never
     # raises), so this is a cheap exists()-check no-op on every already-migrated run.
-    migrate_legacy_data_dir()
+    if not skips_profile_housekeeping():
+        migrate_legacy_data_dir()
 
     # Borrow the launching terminal's console (Windows GUI-subsystem exe) BEFORE
     # logging is configured, so logging.conf's WARNING+ consoleHandler binds to a
@@ -843,10 +867,11 @@ def _cli(argv: list[str] | None) -> int:
         else "not attached (POSIX, no parent console, or streams already usable)",
     )
 
-    # Best-effort sweep of any orphaned elevation-handshake files (D5) — never fatal.
-    from src.scheduler.elevation import sweep_orphans
+    # Best-effort sweep of any orphaned elevation-handshake files (D5) — never fatal. Skipped when elevated (F3 above).
+    if not skips_profile_housekeeping():
+        from src.scheduler.elevation import sweep_orphans
 
-    sweep_orphans()
+        sweep_orphans()
 
     # Single source (src/utils/version.py): build-stamped tag → package
     # metadata → "dev". A frozen exe reports the real release via the

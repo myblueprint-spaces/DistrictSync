@@ -26,6 +26,7 @@ import logging
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from src.config.app_config import AppConfig
 from src.scheduler import batch_right, get_scheduler
@@ -40,6 +41,9 @@ from src.scheduler.schedule_record import (
 )
 from src.scheduler.task_com import Principal, PrincipalKind
 from src.utils.validators import validate_run_time
+
+if TYPE_CHECKING:
+    from src.scheduler import provision_session
 
 logger = logging.getLogger(__name__)
 
@@ -276,12 +280,7 @@ def _dispatch(cfg, scheduler, foreign, principal, run_time, wake_to_run, persist
     if handover.refused is not None:
         return 1, f"The shared settings folder is not usable ({handover.refused.value}); see the log."
     if not provisioned:
-        detail = attempt.outcome.value
-        if attempt.step is not None:
-            detail += f" at step '{attempt.step.value}'"
-        if attempt.icacls_exit is not None:
-            detail += f", Windows permissions code {attempt.icacls_exit}"
-        return 1, f"The nightly was not scheduled ({detail}); see the log."
+        return 1, provision_failure_line(attempt)
     if not handover.handed_over:
         # The window's SCOPE_SWITCH_UNCONFIRMED: the child said done, but this computer cannot be shown to use the shared
         # settings, so the record stayed in this account's settings.
@@ -300,6 +299,32 @@ def _dispatch(cfg, scheduler, foreign, principal, run_time, wake_to_run, persist
             else f"The account's test run {verdict}."
         )
     return _with_batch_right(scheduler, principal, account, lines, attempt.check, attempt.batch_right)
+
+
+def provision_failure_line(attempt: provision_session.ProvisionAttempt) -> str:
+    """The ``--schedule-register`` line for a provision that did not happen. Bounded: an outcome, a step, a code.
+
+    DSYNC-119: a session that cannot seal the request for the permission prompt (remote PowerShell or SSH, not
+    elevated) gets the advice itself rather than an enum value, because the fix is in how DistrictSync is started.
+    """
+    from src.scheduler import provision_session
+    from src.scheduler.elevation import ELEVATED_SHELL_ADVICE, OP_BUSY_ADVICE, STILL_RUNNING_ADVICE
+
+    if attempt.outcome is provision_session.ProvisionOutcome.BUSY:
+        return f"The nightly was not scheduled: {OP_BUSY_ADVICE}"
+    if attempt.outcome is provision_session.ProvisionOutcome.STILL_RUNNING:
+        return f"Scheduling the nightly did not finish in the time allowed. {STILL_RUNNING_ADVICE}"
+    if attempt.outcome is provision_session.ProvisionOutcome.NEEDS_ELEVATED_SHELL:
+        return (
+            "The nightly was not scheduled: this session cannot show the Windows permission prompt, so nothing was "
+            f"changed. {ELEVATED_SHELL_ADVICE}"
+        )
+    detail = attempt.outcome.value
+    if attempt.step is not None:
+        detail += f" at step '{attempt.step.value}'"
+    if attempt.icacls_exit is not None:
+        detail += f", Windows permissions code {attempt.icacls_exit}"
+    return f"The nightly was not scheduled ({detail}); see the log."
 
 
 def remove() -> tuple[int, str]:

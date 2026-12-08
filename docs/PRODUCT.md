@@ -459,7 +459,10 @@ slice lands.
   update** — no backfill (the only source, the diagnostic log, is ~98.6% test pollution); the empty
   state says so honestly.
 - **Per-operation UAC elevation.** Registering the schedule self-elevates via a normal one-time
-  Windows permission prompt; the app itself stays non-admin.
+  Windows permission prompt; the app itself stays non-admin. Started from an administrator session (an
+  elevated prompt, or remote PowerShell / SSH as an administrator), it makes the change with no prompt, in a
+  separate process that Ctrl+C or a closed window cannot stop halfway, nor a dropped remote session where
+  Windows lets the process leave it (DSYNC-119).
 - **A single per-user app-data home, industry-standard per OS.** The store, config, and logs move
   from `~/.districtsync` to the platform-standard user-data directory (Windows LocalAppData, macOS
   Application Support, Linux XDG), with a transparent, idempotent, one-time migration.

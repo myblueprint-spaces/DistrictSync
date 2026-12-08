@@ -287,9 +287,21 @@ def _no_real_uac(monkeypatch: pytest.MonkeyPatch) -> None:
     override this seam themselves; the elevation-flow tests replace
     ``run_elevated_powershell`` entirely. Inert on non-Windows (the real call is guarded).
     """
-    from src.scheduler import elevation
+    from src.scheduler import elevation, windows
 
     monkeypatch.setattr(elevation, "_shell_execute_runas", lambda file, params: (0, 1223))
+    # DSYNC-119: an ALREADY-elevated process runs elevated ops in a DIRECT, detached child (``windows.run_elevated_op``
+    # -> ``elevation.run_detached``). GitHub's Windows runners (and an admin dev prompt) ARE elevated, so without this
+    # every test that drives the UAC seams would instead spawn a real elevated child. Pinned to the UAC path;
+    # tests/test_elevated_session_direct.py re-points it to the real predicate and mocks ``is_elevated`` + ``Popen``.
+    monkeypatch.setattr(windows, "runs_ops_directly", lambda: False)
+    # DSYNC-119 review F3: an elevated session skips the preamble's user-file housekeeping (legacy migration, orphan
+    # sweep). Pinned to "not elevated" so the suite behaves the same on an elevated runner as on a dev prompt.
+    monkeypatch.setattr(windows, "skips_profile_housekeeping", lambda: False, raising=False)
+    # DSYNC-119 review M1: the parent refuses to start an op while another one holds the named mutex. Pinned to "no op
+    # in progress" so a real DistrictSync change running on the developer's machine can never flip a test;
+    # tests/test_elevated_direct_review.py re-points it.
+    monkeypatch.setattr(elevation, "op_in_progress", lambda: False, raising=False)
 
 
 @pytest.fixture(autouse=True)

@@ -42,7 +42,17 @@ ever running as administrator.
 
   - **Hygiene.** :func:`sweep_orphans` best-effort deletes stale handshake files at
     both app entry points, so a crash between write and cleanup can't leave a
-    lingering (DPAPI-sealed, SID-locked) request file around.
+    lingering (DPAPI-sealed, SID-locked) request file around. (DSYNC-119: an
+    elevated session skips the sweep; the next unelevated start does it.)
+
+  - **Already elevated: the DIRECT child (DSYNC-119).** :func:`run_detached` starts
+    the same ``--elevated-apply`` child by ``CreateProcess`` — no ShellExecute, no
+    prompt, no DPAPI (the child gets the parent's elevated token, and over a WinRM /
+    SSH network logon the seal cannot even be made). The payload rides an inherited
+    anonymous pipe on the child's STDIN, the sanitized result comes back on its
+    STDOUT (:func:`parse_result`), the child is detached from the console, the Ctrl+C
+    group and the job, and a timeout never terminates it. The password is still in
+    no argv, no environment, no file and no log.
 
 All Windows-only ``ctypes`` calls execute only under a ``sys.platform == "win32"``
 guard (and are individually mockable seams), so the module imports and its
@@ -52,6 +62,7 @@ Windows-only, UAC-free test.
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import json
 import logging
@@ -59,10 +70,13 @@ import os
 import secrets
 import subprocess  # nosec B404 - icacls (owner-only DACL) is a trusted System32 binary
 import sys
+import threading
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from typing import IO
 
 from src.utils import paths
 from src.utils.dpapi import CRYPTPROTECT_UI_FORBIDDEN, dpapi_call
@@ -99,6 +113,156 @@ class ElevationResult(Enum):
     DECLINED = "declined"  # ShellExecuteEx returned ERROR_CANCELLED (1223) — user said No
     TIMEOUT = "timeout"  # the child did not exit within the bounded wait — terminated
     LAUNCH_FAILED = "launch_failed"  # ShellExecuteEx failed for another reason / non-Windows
+    # DSYNC-119: the request could not be DPAPI-sealed, so nothing was launched. Measured over WinRM (and the same
+    # network-logon class over SSH): the logon carries no credentials to unlock the user's DPAPI master key. Only
+    # ever reported by the NON-elevated path; an elevated session never seals (``windows.run_elevated_op``).
+    SEAL_UNAVAILABLE = "seal_unavailable"
+    # DSYNC-119 review 2 (M1): another elevated op holds :data:`OP_MUTEX_NAME`, so nothing was started (or the child
+    # found it held and refused before its op). Both paths; nothing changed.
+    BUSY = "busy"
+
+
+#: DSYNC-119: the ONE spelling of what to do when this session cannot hand a change to the permission prompt.
+#: Every caller's refusal copy embeds it (the CLI lines, the window's classifier, the grant window).
+ELEVATED_SHELL_ADVICE = (
+    "Run DistrictSync.exe from an elevated (administrator) PowerShell or command prompt; "
+    "over remote PowerShell or SSH, connect as an administrator."
+)
+#: DSYNC-119 review 2 (M1): the ONE spelling for "another change holds the lock" (``ElevationResult.BUSY``).
+OP_BUSY_ADVICE = "A previous DistrictSync change is still running; wait for it to finish, then check again."
+#: DSYNC-119 review 2 (M1): the ONE spelling for a DIRECT child that outran the wait. It was left to finish, so the
+#: honest advice is to look again later, never to put anything back or to run the change again.
+STILL_RUNNING_ADVICE = "The change is still running; check again in a few minutes."
+#: DSYNC-119 review 2 (M2): what the command line adds when the direct child had to stay in the session's job.
+IN_JOB_NOTICE = "Keep this remote session open until the command finishes; closing it can stop the change halfway."
+
+#: DSYNC-119 review 2 (M1): ONE elevated op at a time, on this computer. The child holds this mutex across its op
+#: (:func:`op_lock`); the parent will not start another op while it is held (:func:`op_in_progress`). ``Global\\`` so a
+#: change started from another session (an RDP console beside a WinRM shell) is seen too.
+OP_MUTEX_NAME = "Global\\DistrictSync.ElevatedOp"
+_SYNCHRONIZE = 0x00100000
+_MUTEX_MODIFY_STATE = 0x0001
+_WAIT_OBJECT_0 = 0x00000000
+_WAIT_ABANDONED = 0x00000080
+_ERROR_FILE_NOT_FOUND = 2
+#: How long the child waits for the mutex: long enough to ride out the parent's own probe (it holds the mutex for an
+#: instant), short enough that a genuinely running op is refused rather than queued.
+_OP_LOCK_WAIT_MS = 2000
+
+
+def _probe_op_mutex() -> bool:  # pragma: no cover - Windows-only ctypes
+    """``True`` when another op holds the mutex: open it (never create it), try it without waiting, let it go."""
+    kernel32 = _kernel32()
+    kernel32.OpenMutexW.argtypes = [ctypes.c_uint32, ctypes.c_bool, ctypes.c_wchar_p]
+    kernel32.OpenMutexW.restype = ctypes.c_void_p
+    kernel32.ReleaseMutex.argtypes = [ctypes.c_void_p]
+    handle = kernel32.OpenMutexW(_SYNCHRONIZE | _MUTEX_MODIFY_STATE, False, OP_MUTEX_NAME)
+    if not handle:
+        # No such mutex: nothing is running. Any other refusal (access denied: an elevated child created it and this
+        # parent is not elevated) means it EXISTS, and it only exists while an op holds it.
+        return ctypes.get_last_error() != _ERROR_FILE_NOT_FOUND  # type: ignore[attr-defined]
+    try:
+        wait = _wait_for_process(handle, 0)
+        if wait in (_WAIT_OBJECT_0, _WAIT_ABANDONED):
+            kernel32.ReleaseMutex(ctypes.c_void_p(handle))
+            return False
+        return True
+    finally:
+        _close_handle(handle)
+
+
+def op_in_progress() -> bool:
+    """Whether another elevated DistrictSync op is running on this computer (DSYNC-119 review 2, M1). Never raises.
+
+    Read by ``windows.run_elevated_op`` before it seals, prompts or spawns anything. Fails OPEN (``False``) when the
+    probe itself fails: the child's own :func:`op_lock` is the backstop, and a broken probe must not block every change.
+    """
+    if sys.platform != "win32":
+        return False
+    try:
+        return _probe_op_mutex()
+    except Exception:  # noqa: BLE001 - total by contract; the child's lock still serialises the ops
+        return False
+
+
+@contextlib.contextmanager
+def op_lock() -> Iterator[bool]:
+    """Hold :data:`OP_MUTEX_NAME` for the child's op: yields ``True`` when held, ``False`` when another op holds it.
+
+    Used by ``elevated_apply`` around ``_dispatch`` on both launches. The mutex is released and closed on the way out,
+    and Windows abandons it if the child dies holding it (the next op then acquires it normally). When the mutex cannot
+    be created at all (no Windows, or the API failed) it yields ``True``: the op runs exactly as it did before the lock
+    existed, rather than every change being refused.
+    """
+    if sys.platform != "win32":
+        yield True
+        return
+    handle = _create_op_mutex()
+    if not handle:
+        yield True
+        return
+    try:
+        wait = _wait_for_process(handle, _OP_LOCK_WAIT_MS)
+        held = wait in (_WAIT_OBJECT_0, _WAIT_ABANDONED)
+        try:
+            yield held
+        finally:
+            if held:
+                _release_mutex(handle)
+    finally:
+        _close_handle(handle)
+
+
+def _create_op_mutex() -> int:  # pragma: no cover - Windows-only ctypes
+    try:
+        kernel32 = _kernel32()
+        kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+        kernel32.CreateMutexW.restype = ctypes.c_void_p
+        return int(kernel32.CreateMutexW(None, False, OP_MUTEX_NAME) or 0)
+    except Exception:  # noqa: BLE001 - no mutex: the op runs unserialised, as it did before the lock
+        return 0
+
+
+def _release_mutex(handle: int) -> None:  # pragma: no cover - Windows-only ctypes
+    kernel32 = _kernel32()
+    kernel32.ReleaseMutex.argtypes = [ctypes.c_void_p]
+    kernel32.ReleaseMutex(ctypes.c_void_p(handle))
+
+
+#: DSYNC-119 review: the DPAPI ``CryptProtectData`` errors that mean "this LOGON has no credentials to seal with" (a
+#: WinRM or SSH network logon), as unsigned 32-bit codes. ``SEC_E_DELEGATION_REQUIRED`` (0x80090345, "the computer
+#: must be trusted for delegation") is the code measured over WinRM; ``NTE_BAD_KEY_STATE`` (0x8009000B, "key not valid
+#: for use in specified state") is the same class reached when the master key cannot be unlocked. ONLY these get the
+#: "use an elevated shell" refusal; any other DPAPI error is a plain ``OSError`` (the caller's "could not start").
+SEAL_NETWORK_LOGON_CODES = frozenset({0x80090345, 0x8009000B})
+
+
+class SealUnavailable(OSError):
+    """The DPAPI CurrentUser seal failed with the network-logon class (DSYNC-119). Carries the code, no payload text.
+
+    An ``OSError`` on purpose: every existing ``except OSError`` around a handshake still catches it, so a caller
+    that has not learnt the new outcome degrades to its old "could not start" rather than a traceback.
+    """
+
+    def __init__(self, code: int) -> None:
+        from src.scheduler.task_com import format_hresult  # the ONE hex spelling; lazy: task_com is heavier
+
+        self.code = code
+        super().__init__(
+            f"The elevation request could not be protected for this Windows logon ({format_hresult(code)})."
+        )
+
+
+#: The child is started by CreateProcess with these flags when the session is ALREADY elevated (DSYNC-119 review).
+#: ``DETACHED_PROCESS``: no console, so closing the parent's console window or a console control event cannot reach
+#: it (and no window: ``CREATE_NO_WINDOW`` is ignored beside it, so it is never passed). ``CREATE_NEW_PROCESS_GROUP``:
+#: Ctrl+C / Ctrl+Break in the parent's group are not delivered to it. ``CREATE_BREAKAWAY_FROM_JOB``: a job the parent
+#: runs in (WinRM's shell host, sshd's session) does not take the child down when the session ends.
+DETACHED_PROCESS = 0x00000008
+CREATE_NEW_PROCESS_GROUP = 0x00000200
+CREATE_BREAKAWAY_FROM_JOB = 0x01000000
+DETACHED_CHILD_FLAGS = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+_ERROR_ACCESS_DENIED = 5  # CreateProcess's answer when the parent's job does not allow breakaway
 
 
 @dataclass(frozen=True)
@@ -216,7 +380,23 @@ def write_request(payload: dict[str, object]) -> Path:
     directory is created HERE (``handshake_dir`` itself never creates).
     """
     raw = json.dumps(payload).encode("utf-8")
-    protected = protect_blob(raw)
+    try:
+        protected = protect_blob(raw)
+    except OSError as exc:
+        # DSYNC-119: the Windows error number is logged (never the payload, which may carry a password), and ONLY
+        # the measured network-logon class is typed as SealUnavailable, so the seam says "use an elevated shell"
+        # for that and nothing else. Any other DPAPI failure propagates as the plain OSError it was.
+        from src.scheduler.task_com import format_hresult  # the ONE hex spelling ("n/a" when there is no code)
+
+        code = getattr(exc, "code", None)
+        unsigned = None if code is None else int(code) & 0xFFFFFFFF
+        logger.error(
+            "The elevation request could not be protected for the permission prompt (DPAPI error %s).",
+            format_hresult(unsigned),
+        )
+        if unsigned in SEAL_NETWORK_LOGON_CODES:
+            raise SealUnavailable(unsigned) from exc
+        raise
     directory = paths.handshake_dir()
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{_HANDSHAKE_PREFIX}{secrets.token_hex(16)}.req"
@@ -256,6 +436,25 @@ def read_result(path: Path) -> dict[str, object] | None:
     if not isinstance(data, dict):
         return None
     return data
+
+
+def parse_result(output: bytes | None) -> dict[str, object] | None:
+    """The direct child's result: the LAST non-blank line of its stdout, as a JSON object. Never raises (DSYNC-119).
+
+    The same sanitized ``{ok, message, ...}`` the UAC child writes to its result file, held to the same size cap.
+    The last line rather than the whole stream, so a stray line written before the result cannot hide it; anything
+    unreadable is ``None``, exactly what :func:`read_result` answers for a missing or garbled file.
+    """
+    if not output:
+        return None
+    lines = [line for line in output.splitlines() if line.strip()]
+    if not lines or len(lines[-1]) > _MAX_RESULT_BYTES:
+        return None
+    try:
+        data = json.loads(lines[-1].decode("utf-8-sig"))
+    except ValueError:  # UnicodeDecodeError and JSONDecodeError are both ValueErrors
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def sweep_orphans(max_age_s: float = 3600.0) -> int:
@@ -407,3 +606,146 @@ def run_elevated(file: str, params: str, *, timeout_s: float) -> ElevationOutcom
         return ElevationOutcome(ElevationResult.COMPLETED, exit_code=_get_exit_code(handle))
     finally:
         _close_handle(handle)
+
+
+# --------------------------------------------------------------------------- #
+# DSYNC-119: the DIRECT child, for a session that is ALREADY elevated.         #
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class DetachedRun:
+    """What :func:`run_detached` came back with: the bounded outcome, and the child's stdout once it exited."""
+
+    outcome: ElevationOutcome
+    output: bytes | None = None
+    #: ``False`` only when the child was started INSIDE the session's job (review 2, M2): then ending the remote
+    #: session can still end the change, and the command line says to keep it open.
+    broke_away: bool = True
+
+
+#: The largest payload the direct child is ever handed: the child's own request cap (``elevated_apply``), checked
+#: BEFORE anything is spawned (review 2, L2), so an oversized request is refused, never half-written.
+MAX_DIRECT_PAYLOAD_BYTES = 64 * 1024
+#: The most of the child's stdout that is ever read (the result line itself is capped at ``_MAX_RESULT_BYTES``).
+_MAX_DIRECT_OUTPUT_BYTES = 4 * _MAX_RESULT_BYTES
+#: After the child exits, how long to wait for the two pipe threads (its ends are closed; this only bounds the join).
+_DRAIN_S = 10.0
+
+
+def _child_environment() -> dict[str, str]:
+    """A COPY of this process's environment for the direct child, minus the two password variables (review 2, L1).
+
+    The child never reads them (the payload carries what it needs), so they have no reason to be in a second process.
+    The names come from :mod:`src.utils.secret_env`, the one spelling. Everything else is inherited deliberately:
+    ``DISTRICTSYNC_DATA_DIR`` must reach the child so a machine-scoping op refuses under it (step ``OVERRIDE``).
+    """
+    from src.utils.secret_env import SFTP_PASSWORD_ENV_VAR, TASK_PASSWORD_ENV_VAR
+
+    dropped = {TASK_PASSWORD_ENV_VAR.upper(), SFTP_PASSWORD_ENV_VAR.upper()}
+    return {name: value for name, value in os.environ.items() if name.upper() not in dropped}
+
+
+def _spawn_detached(argv: list[str], flags: int) -> subprocess.Popen[bytes]:
+    return subprocess.Popen(  # nosec B603 - our own exe, a list argv, shell=False; the payload rides stdin
+        argv,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        creationflags=flags,
+        shell=False,
+        close_fds=True,
+        env=_child_environment(),
+    )
+
+
+def _feed(stream: IO[bytes] | None, data: bytes) -> None:
+    """Write the payload to the child's stdin and close it. Runs on its own thread (review 2, L2). Never raises."""
+    if stream is None:
+        return
+    try:
+        stream.write(data)
+        stream.flush()
+    except (OSError, ValueError):
+        pass  # the child went away; its exit (or the wait's bound) settles the outcome
+    finally:
+        with contextlib.suppress(OSError, ValueError):
+            stream.close()
+
+
+def _drain(stream: IO[bytes] | None, into: list[bytes]) -> None:
+    """Read the child's stdout (bounded) until it closes. Runs on its own thread. Never raises."""
+    if stream is None:
+        return
+    try:
+        into.append(stream.read(_MAX_DIRECT_OUTPUT_BYTES))
+    except (OSError, ValueError):
+        pass
+    finally:
+        with contextlib.suppress(OSError, ValueError):
+            stream.close()
+
+
+def run_detached(argv: list[str], stdin_bytes: bytes, *, timeout_s: float) -> DetachedRun:
+    """Start ``argv`` as a DETACHED child, hand it ``stdin_bytes``, and wait a bounded time. Never raises (DSYNC-119).
+
+    For a session that is ALREADY elevated: the child inherits the parent's (elevated) token, so there is no UAC
+    prompt and nothing to seal. The review found that running the op IN this process let a dropped WinRM / SSH
+    session, Ctrl+C or a closed window stop it halfway; a separate child that none of those reach finishes what it
+    started:
+
+    * **Spawn.** ``CreateProcess`` (never ShellExecute), a list argv, no shell, flags :data:`DETACHED_CHILD_FLAGS`
+      plus :data:`CREATE_BREAKAWAY_FROM_JOB`, and an environment COPY without the password variables. When the
+      parent's job forbids breakaway, ``CreateProcess`` refuses with ``ERROR_ACCESS_DENIED`` and nothing started, so
+      it is retried ONCE inside the job (still off the console and the Ctrl+C group), with a WARNING and
+      ``broke_away=False``: in that host, ending the session can still end the change. Any other launch failure is
+      ``LAUNCH_FAILED``; so is a payload over :data:`MAX_DIRECT_PAYLOAD_BYTES` (nothing is spawned).
+    * **Payload.** ``stdin_bytes`` (it may carry a password) is written to an anonymous pipe only this parent and
+      this child hold, then closed: never argv, never the environment, never a file, never a log. The write runs on
+      its own thread, so a child that never reads cannot hold the parent past its bound (review 2, L2).
+    * **Result.** The child's stdout, a second anonymous pipe (``stderr`` is discarded), drained on its own thread;
+      :func:`parse_result` reads it.
+    * **Timeout.** A bounded wait (never infinite), and on expiry the child is NOT terminated: the ops it runs are
+      bounded steps that must not stop between a delete and its re-register, so it is left to finish and the caller
+      says the change is still running (``TIMEOUT`` on the direct path).
+    """
+    if sys.platform != "win32":
+        return DetachedRun(ElevationOutcome(ElevationResult.LAUNCH_FAILED, error="Only available on Windows."))
+    if len(stdin_bytes) > MAX_DIRECT_PAYLOAD_BYTES:
+        return DetachedRun(ElevationOutcome(ElevationResult.LAUNCH_FAILED, error="The request is too large."))
+    broke_away = True
+    try:
+        try:
+            proc = _spawn_detached(argv, DETACHED_CHILD_FLAGS | CREATE_BREAKAWAY_FROM_JOB)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != _ERROR_ACCESS_DENIED:
+                raise
+            logger.warning(
+                "This session's job does not allow the change to run outside it (no job breakaway), so it runs "
+                "inside it: keep this session open until DistrictSync finishes."
+            )
+            broke_away = False
+            proc = _spawn_detached(argv, DETACHED_CHILD_FLAGS)
+    except (OSError, ValueError) as exc:
+        detail = getattr(exc, "winerror", None) or type(exc).__name__
+        return DetachedRun(ElevationOutcome(ElevationResult.LAUNCH_FAILED, error=f"CreateProcess failed ({detail})."))
+    chunks: list[bytes] = []
+    writer = threading.Thread(target=_feed, args=(proc.stdin, stdin_bytes), name="dsync-elev-stdin", daemon=True)
+    reader = threading.Thread(target=_drain, args=(proc.stdout, chunks), name="dsync-elev-stdout", daemon=True)
+    writer.start()
+    reader.start()
+    try:
+        proc.wait(timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        logger.warning(
+            "The change is still running after %s seconds; it was left to finish, and is confirmed by reading back.",
+            int(timeout_s),
+        )
+        return DetachedRun(ElevationOutcome(ElevationResult.TIMEOUT), broke_away=broke_away)
+    writer.join(_DRAIN_S)
+    reader.join(_DRAIN_S)
+    return DetachedRun(
+        ElevationOutcome(ElevationResult.COMPLETED, exit_code=proc.returncode),
+        output=b"".join(chunks),
+        broke_away=broke_away,
+    )

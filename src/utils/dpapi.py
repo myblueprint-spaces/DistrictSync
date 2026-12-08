@@ -41,6 +41,20 @@ CRYPTPROTECT_UI_FORBIDDEN = 0x1
 CRYPTPROTECT_LOCAL_MACHINE = 0x4
 
 
+class DpapiError(OSError):
+    """A DPAPI call failed. Carries the Windows error number (``code``, unsigned 32-bit) and nothing else.
+
+    DSYNC-119: the elevation handshake keys its "use an elevated shell" refusal on the CLASS of failure (a network
+    logon has no credentials to seal with), so the number has to survive as data, not only as message text. An
+    ``OSError`` subclass, with the message unchanged, so every existing ``except OSError`` behaves as before. Never
+    carries the payload.
+    """
+
+    def __init__(self, func_name: str, code: int | None) -> None:
+        self.code = None if code is None else code & 0xFFFFFFFF
+        super().__init__(f"{func_name} failed (error {code}).")
+
+
 class _DataBlob(ctypes.Structure):
     """Win32 ``DATA_BLOB`` — a length-prefixed byte buffer for the DPAPI APIs."""
 
@@ -68,9 +82,10 @@ def dpapi_call(func_name: str, data: bytes, entropy: bytes, *, flags: int) -> by
         The API's output bytes.
 
     Raises:
-        OSError: on ANY API failure — a wrong entropy, a cross-SID unprotect, a tampered
-            blob. The caller fails closed; the message names the call and the Windows
-            error number and never echoes the payload.
+        DpapiError: (an ``OSError``) on ANY API failure — a wrong entropy, a cross-SID
+            unprotect, a tampered blob, a logon with no credentials to seal with. The caller
+            fails closed; the message names the call and the Windows error number (also on
+            ``.code``) and never echoes the payload.
     """
     crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)  # type: ignore[attr-defined]
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
@@ -99,7 +114,7 @@ def dpapi_call(func_name: str, data: bytes, entropy: bytes, *, flags: int) -> by
         ctypes.byref(out_blob),
     )
     if not ok:
-        raise OSError(f"{func_name} failed (error {ctypes.get_last_error()}).")  # type: ignore[attr-defined]
+        raise DpapiError(func_name, ctypes.get_last_error())  # type: ignore[attr-defined]
     try:
         raw = ctypes.string_at(out_blob.pbData, out_blob.cbData)
     finally:

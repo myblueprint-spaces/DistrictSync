@@ -41,7 +41,7 @@ from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
-from src.scheduler import migration, migration_move
+from src.scheduler import elevation, migration, migration_move
 from src.scheduler.migration_move import MoveStage
 from src.scheduler.schedule_check import ScheduleCheck
 from src.scheduler.task_com import (
@@ -146,7 +146,13 @@ NOT_RUN = "The change did not start ({reason}), so nothing was changed."
 NOT_RUN_REASONS: dict[str, str] = {
     "declined": "the Windows permission prompt was declined",
     "launch_failed": "Windows did not show the permission prompt",
+    # DSYNC-119: not elevated, and the request could not be sealed for the prompt (remote PowerShell or SSH).
+    "needs_elevated_shell": (
+        "this session cannot hand the change to the Windows permission prompt. " + elevation.ELEVATED_SHELL_ADVICE
+    ),
     "different_account": "the permission prompt was answered by a different administrator",
+    # DSYNC-119 review 2 (M1): another elevated change held the lock, so this one never started.
+    "busy": elevation.OP_BUSY_ADVICE,
     "unavailable": "the request could not be prepared; see the log",
     "refused": "the elevated step refused the request; see the log",
 }
@@ -200,6 +206,14 @@ GRANT_FAILED = (
     "The nightly's account could not be given access to the shared settings, so nothing was changed. See the log."
 )
 TOO_LATE = "It got too close to the nightly's run time before the old nightly was removed, so nothing was changed."
+#: DSYNC-119 review 2 (M1): the direct child (an already-elevated session) outran the parent's wait and was left to
+#: finish, so the nightly is mid-move: no put-back, no re-run (either would race it), only "look again shortly".
+STILL_RUNNING_NOW = "The move did not finish in the time allowed. " + elevation.STILL_RUNNING_ADVICE
+STILL_RUNNING_NEXT = "Run DistrictSync.exe --migrate in a few minutes to see which program the nightly runs."
+BUSY_NOW = "This move did not start, so nothing was changed. " + elevation.OP_BUSY_ADVICE
+BUSY_NEXT = (
+    "Wait for the other DistrictSync change to finish, then run DistrictSync.exe --migrate to check the nightly."
+)
 UNSETTLED_NOW = (
     "A step in Task Scheduler did not answer in time and may still finish, so what it holds now is not certain: "
     "check Task Scheduler (or run DistrictSync.exe --migrate) for the nightly before its run time, and if there is "
@@ -432,6 +446,7 @@ class Collect(Protocol):
 class AnswerKind(Enum):
     NOT_RUN = "not_run"  # the child never ran (or refused before any change)
     UNCONFIRMED = "unconfirmed"  # timed out, or no readable result: the read-back decides
+    STILL_RUNNING = "still_running"  # DSYNC-119 review 2: the DIRECT child outran the wait and was left to finish
     ANSWERED = "answered"  # a stage
 
 
@@ -597,28 +612,33 @@ def _uninstall(update_exe: Path) -> int:
 
 
 def _elevate(payload: dict[str, object]) -> ChildAnswer:
-    """ONE elevated ``migrate_nightly`` op through the existing handshake (``elevation`` + ``windows``). Never raises.
+    """ONE elevated ``migrate_nightly`` op through the ONE elevation seam (``windows.run_elevated_op``). Never raises.
 
-    The password rides only the DPAPI-sealed request file; the child's argv is the two handshake paths.
+    Not elevated: the password rides only the DPAPI-sealed request file; the child's argv is the two handshake paths.
+    Already elevated (DSYNC-119): the same child is started directly, detached, and the password rides only its stdin
+    pipe (never argv, env, a file or a log). A direct child that outran the wait was left to finish:
+    :attr:`AnswerKind.STILL_RUNNING`, never UNCONFIRMED (whose report would advise a put-back that races it). Another
+    change holding the lock is NOT_RUN ``busy``.
     """
-    from src.scheduler import elevation, windows
+    from src.scheduler import windows
     from src.scheduler.elevated_apply import DIFFERENT_ACCOUNT_SENTINEL
     from src.scheduler.elevation import ElevationResult
 
-    req_path: Path | None = None
-    res_path: Path | None = None
     try:
         logger.info("Moving the nightly to this copy via one-time elevation (UAC).")
-        req_path = elevation.write_request(payload)
-        res_path = req_path.with_suffix(".res")
-        outcome = windows.run_elevated_child(req_path, res_path, timeout_s=migration_move.CHILD_BUDGET_S)
+        run = windows.run_elevated_op(payload, timeout_s=migration_move.CHILD_BUDGET_S)
+        outcome = run.outcome
+        if outcome.result is ElevationResult.SEAL_UNAVAILABLE:
+            return ChildAnswer(AnswerKind.NOT_RUN, reason="needs_elevated_shell")
+        if outcome.result is ElevationResult.BUSY:
+            return ChildAnswer(AnswerKind.NOT_RUN, reason="busy")
         if outcome.result is ElevationResult.DECLINED:
             return ChildAnswer(AnswerKind.NOT_RUN, reason="declined")
         if outcome.result is ElevationResult.LAUNCH_FAILED:
             return ChildAnswer(AnswerKind.NOT_RUN, reason="launch_failed")
         if outcome.result is ElevationResult.TIMEOUT:
-            return ChildAnswer(AnswerKind.UNCONFIRMED)
-        result = elevation.read_result(res_path)
+            return ChildAnswer(AnswerKind.STILL_RUNNING if run.direct else AnswerKind.UNCONFIRMED)
+        result = run.result
         if result is None:
             return ChildAnswer(AnswerKind.UNCONFIRMED)
         message = str(result.get("message", ""))
@@ -646,8 +666,6 @@ def _elevate(payload: dict[str, object]) -> ChildAnswer:
     except (OSError, RuntimeError, ValueError) as exc:
         logger.error("Could not prepare the move (%s).", type(exc).__name__)
         return ChildAnswer(AnswerKind.NOT_RUN, reason="unavailable")
-    finally:
-        windows._cleanup_handshake(req_path, res_path)  # the handshake files only; best-effort, swept within the hour
 
 
 # --------------------------------------------------------------------------- #
@@ -939,6 +957,18 @@ def run(
     if answer.access_kept:
         logger.warning("Migration: a new grant to the shared folder could not be taken back; it stays recorded.")
         report.left.append(ACCESS_KEPT)
+
+    if answer.kind is AnswerKind.STILL_RUNNING:
+        # DSYNC-119 review 2 (M1): the child is still moving the nightly. Nothing here is true for long, and a put-back
+        # or a second move would race it, so the report says only how to look again.
+        report.left.insert(0, STILL_RUNNING_NOW)
+        report.next.append(STILL_RUNNING_NEXT)
+        return _done(1, report)
+    if answer.kind is AnswerKind.NOT_RUN and answer.reason == "busy":
+        # Another change holds the lock and may be mid-move itself: whatever a read-back finds now is not this run's.
+        report.left.insert(0, BUSY_NOW)
+        report.next.append(BUSY_NEXT)
+        return _done(1, report)
 
     if answer.stage is MoveStage.UNSETTLED:
         # A timed-out step may still land: wait out its bound, read again, and never claim a result (review M4).
