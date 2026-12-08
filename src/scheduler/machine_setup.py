@@ -39,6 +39,30 @@ MACHINE_SETUP_REFUSED_FOLDER = (
     "The shared profile is switched on, but DistrictSync cannot use the folder C:\\ProgramData\\DistrictSync "
     "(reason: {reason}). Run DistrictSync.exe --diagnose and send the report to your support contact."
 )
+#: The next step at the end of a refusal, as the command line says it. The window, which offers its own "Try again",
+#: says :data:`RUN_AGAIN_WINDOW` instead (:func:`window_line`; DSYNC-118 review L3).
+RUN_AGAIN_CLI = "then run DistrictSync.exe --machine-setup again"
+RUN_AGAIN_WINDOW = "then try again here, or run DistrictSync.exe --machine-setup"
+#: DSYNC-118 (lab T26): the setup refused a folder that was already there (a standard user can pre-create either one, or
+#: plant a junction). The folder is a fixed, well-known location, so it is named here (printed and shown, never logged).
+#: The copy NEVER says who made the folder (review M1): ``pre_existing`` is also DistrictSync's OWN shared folder after
+#: someone changed its owner or permissions, and deleting that would delete the shared settings, the run history and the
+#: sealed delivery password. So it says to repair a folder holding DistrictSync's settings, and to remove only one that
+#: is not DistrictSync's.
+PRE_EXISTING_FOLDER = (
+    "The machine setup stopped: the folder {folder} already exists and is not set up the way DistrictSync expects "
+    "(its owner or permissions don't match), so DistrictSync will not use it. If it holds DistrictSync's settings, "
+    "repair its permissions instead of removing it, or send DistrictSync.exe --diagnose output to support. Remove it "
+    "only if it is not DistrictSync's, " + RUN_AGAIN_CLI + ". Nothing after that step was changed."
+)
+#: The SYSTEM updater's state folder holds no settings and no run history, so removing it loses nothing: the copy is
+#: direct, but still never claims who made it (review M1).
+PRE_EXISTING_UPDATER_FOLDER = (
+    "The machine setup stopped: the folder {folder} already exists and is not set up the way DistrictSync expects "
+    "(its owner or permissions don't match), so DistrictSync will not use it. It holds no settings or run history. "
+    "An administrator should check what is in it and who created it, remove it, " + RUN_AGAIN_CLI + ". Nothing after "
+    "that step was changed."
+)
 #: Outcomes in which the elevated step never ran, so nothing was changed.
 MACHINE_SETUP_NOT_RUN = frozenset({"declined", "launch_failed", "different_account", "unavailable"})
 PER_USER_COPY_REFUSED = (
@@ -106,6 +130,32 @@ def delivery_seed() -> tuple[bool, str, str]:
     return (bool(cfg.sftp_enabled), cfg.sftp_host or "", cfg.sftp_username or "")
 
 
+def window_line(line: str) -> str:
+    """A result line as the window shows it: the window has its own "Try again", so the next step says so."""
+    return line.replace(RUN_AGAIN_CLI, RUN_AGAIN_WINDOW)
+
+
+def _existing_folder_line(step: str) -> str | None:
+    """The refusal line for a folder that is already there, or ``None`` for any other step (or an unresolvable folder).
+
+    The step id says WHICH folder (the elevated child reports nothing else): the shared profile for ``pre_existing``,
+    the SYSTEM updater's state folder for ``pre_existing_updater``. Both resolve through their one resolver."""
+    from src.scheduler.provisioning import ProvisionStep
+
+    try:
+        if step == ProvisionStep.PRE_EXISTING.value:
+            from src.utils import paths
+
+            return PRE_EXISTING_FOLDER.format(folder=paths.machine_data_dir())
+        if step == ProvisionStep.PRE_EXISTING_UPDATER.value:
+            from src.update.service import state_dir
+
+            return PRE_EXISTING_UPDATER_FOLDER.format(folder=state_dir())
+    except Exception:  # noqa: BLE001 - an unresolvable folder falls back to the step line, never a crash
+        logger.warning("Could not resolve the folder for the machine setup's step %s.", step)
+    return None
+
+
 def run(update_mode: str) -> MachineSetupResult:
     """Provision the shared profile behind one UAC prompt, then hand this process over to it.
 
@@ -127,10 +177,14 @@ def run(update_mode: str) -> MachineSetupResult:
     lines: list[str] = []
     if outcome == "refused":
         step = attempt.step.value if attempt.step is not None else "unknown"
-        code = f", Windows permissions code {attempt.icacls_exit}" if attempt.icacls_exit is not None else ""
-        lines.append(
-            f"The machine setup stopped at step '{step}'{code}; see the log. Nothing after that step was changed."
-        )
+        existing = _existing_folder_line(step)
+        if existing is not None:
+            lines.append(existing)
+        else:
+            code = f", Windows permissions code {attempt.icacls_exit}" if attempt.icacls_exit is not None else ""
+            lines.append(
+                f"The machine setup stopped at step '{step}'{code}; see the log. Nothing after that step was changed."
+            )
     elif outcome != "provisioned":
         lines.append(MACHINE_SETUP_COPY.get(outcome, MACHINE_SETUP_COPY["failed"]))
     handover = provision_session.complete_handover(persist=lambda: None, reenter=lambda: None)

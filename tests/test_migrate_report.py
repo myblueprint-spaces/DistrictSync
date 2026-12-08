@@ -221,12 +221,13 @@ class TestItIsDispatchedFirst:
 
 
 class TestTheReportIsByteForByteD1a:
-    """DSYNC-116: ``--migrate`` alone keeps D1a's report byte for byte, except the one sentence review L6 pointed at ``--migrate --apply``."""
+    """DSYNC-116: ``--migrate`` alone keeps D1a's report byte for byte, except the one sentence review L6 pointed at ``--migrate --apply``
+    and DSYNC-118's kind wording (no nested parentheses)."""
 
     GOLDEN = (
         "DistrictSync migration report (nothing was changed).\n"
         "Shared settings on this computer: yes\n"
-        "The nightly still runs another copy: a copy in another folder (for example the one-file DistrictSync.exe).\n"
+        "The nightly still runs another copy: a copy in another folder, such as the one-file DistrictSync.exe.\n"
         "To move the nightly to this copy, run DistrictSync.exe --migrate --apply from an administrator command "
         "prompt, at least 30 minutes away from the nightly's run time. It tests delivery first, checks that Windows can "
         "start this copy as the nightly's account, schedules the nightly again with the same time, account and "

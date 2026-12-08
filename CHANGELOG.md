@@ -41,6 +41,29 @@ Per-release download links and auto-generated commit notes live on the
 
 ### Fixed
 
+- **`--migrate --apply` no longer says an old copy it removed was "left where it is".** When the nightly ran the
+  copy installed for the signed-in Windows account (`DistrictSync-Setup.exe`), the report said that copy was removed
+  and then also said the old program was left in place. The "Left" line now follows what the old program was: a
+  one-file `DistrictSync.exe` or a copy in another folder is left where it is; a copy installed for another Windows
+  account gets the command to uninstall it as that account; the signed-in account's own removed copy gets no "Left"
+  line. The wording "a copy in another folder, such as the one-file DistrictSync.exe" replaces nested brackets in
+  `--migrate` and `--migrate --apply` (DSYNC-118).
+- **`--machine-setup` names the folder it refused.** When `C:\ProgramData\DistrictSync` or
+  `C:\ProgramData\DistrictSync-Updater` already exists but its owner or permissions are not the ones DistrictSync
+  expects (for example a folder or link created by another account, or DistrictSync's own folder after its permissions
+  were changed), the message now names that folder and says what to do. For `C:\ProgramData\DistrictSync`: if it holds
+  DistrictSync's settings, repair its permissions rather than removing it (or send `--diagnose` output to support), and
+  remove it only if it is not DistrictSync's. For the updater folder, which holds no settings, an administrator should
+  check what is in it and who created it, then remove it. Then run `--machine-setup` again (or press Try again in the
+  first-run setup window, which shows the same words). It said only "see the log" before (DSYNC-118).
+- **A Windows account that is not an administrator is no longer offered "Ask Windows for permission".** On a shared
+  install, that prompt can only give access to an administrator's own account. DistrictSync now tells a standard
+  account to ask an administrator on the computer to give it access, or to open DistrictSync signed in as an
+  administrator (after being made an administrator, sign out of Windows and back in first). When DistrictSync cannot
+  tell, it still offers the button (DSYNC-118).
+- **The window fits a 1024x768 screen.** At 1024 pixels wide the right edge of every page was cut off (on the
+  first-run setup steps, "Start over with a different address" and the longer lines). Pages now shrink to the window
+  and wrap. In the permission and first-run setup windows, the Close link always shows at the bottom (DSYNC-118).
 - **A second administrator on a shared install can now open DistrictSync after giving their account
   access.** On a computer where DistrictSync's settings are shared (the machine-wide installer, or the
   `DistrictSync-windows.exe` scheduled for a service account), the "Ask Windows for permission" step gave

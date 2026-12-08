@@ -622,6 +622,34 @@ def page_header(
     )
 
 
+def pre_shell_frame(title: str, body: ft.Control, footer: ft.Control) -> ft.Container:
+    """A single-purpose window before the shell (the grant and machine-setup windows): header and body SCROLL, and the
+    ``footer`` (the window's way out) is pinned beneath them, outside the scroll, so it is never clipped.
+
+    DSYNC-118 (lab T20): with the way out at the bottom of the scrolling copy, a long refusal pushed "Close
+    DistrictSync" past the bottom edge at the window's default size. The scrolling column EXPANDS into the space the
+    footer leaves, so the copy scrolls and the footer always shows.
+    """
+    return ft.Container(
+        bgcolor=tokens.color_content_wash,
+        padding=ft.Padding(left=tokens.space_xl, top=tokens.space_xl, right=tokens.space_xl, bottom=tokens.space_lg),
+        expand=True,
+        content=ft.Column(
+            spacing=tokens.space_md,
+            expand=True,
+            controls=[
+                ft.Column(
+                    spacing=tokens.space_lg,
+                    scroll=ft.ScrollMode.AUTO,
+                    expand=True,
+                    controls=[page_header(title), body],
+                ),
+                footer,
+            ],
+        ),
+    )
+
+
 # ``section_label`` (a muted uppercased caps group header) RETIRED at 0038 S7. Its one and
 # only caller in the repo was Home's "Latest roster" line above the metric-tile row, and slim
 # Home removed both. An uncalled factory in the module the design system calls "the ONLY

@@ -49,6 +49,17 @@ ASK_REASSURANCE = "Nothing about your district, your folders or your nightly syn
 
 CLOSE_LABEL = "Close DistrictSync"
 
+# DSYNC-118 (lab T20): the account is PROVABLY not in this computer's Administrators group, so the prompt can never
+# grant it (Windows grants the account that asked, and only an administrator may approve for itself). No button, then:
+# the cause, and who can help. Not "ask an administrator to open DistrictSync once": that gives THEIR account access,
+# never this one (see :data:`DIFFERENT_ACCOUNT_DETAIL`).
+NOT_ADMIN_HEADLINE = "Your Windows account is not an administrator on this computer"
+NOT_ADMIN_DETAIL = (
+    "Ask an administrator on this computer to give your account access, or open DistrictSync signed in to Windows as "
+    "an administrator. Windows only grants access to an administrator who asks for their own account, so asking from "
+    "here would not work. If you were just made an administrator, sign out of Windows and back in first."
+)
+
 # Failure copy — one entry per outcome, cause-first, and never a republished sentinel.
 DECLINED_HEADLINE = "The Windows prompt was not approved"
 DECLINED_DETAIL = "Nothing on this computer was changed. You can try again whenever you are ready."
@@ -87,11 +98,12 @@ RETRY_LABEL = "Try again"
 
 @dataclass(frozen=True)
 class GrantCopy:
-    """One state of the window: a headline, a detail, and the ONE filled primary's label."""
+    """One state of the window: a headline, a detail, and the ONE filled primary's label (``None``: no primary, the
+    state a known non-administrator sees)."""
 
     headline: str
     detail: str
-    primary_label: str
+    primary_label: str | None
 
 
 # The failure states, by outcome. A table rather than an if-chain so the completeness test
@@ -126,8 +138,11 @@ def offers_grant(reason: MachineScopeRefusedReason) -> bool:
     return reason in _GRANTABLE_REASONS
 
 
-def ask_copy() -> GrantCopy:
-    """The window's opening state — the ask itself."""
+def ask_copy(administrator: bool | None = None) -> GrantCopy:
+    """The window's opening state: the ask itself, or, for an account PROVABLY not an administrator (``False``), the
+    plain words with no primary. ``None`` (cannot tell) is the ask: the answer fails open (DSYNC-118)."""
+    if administrator is False:
+        return GrantCopy(NOT_ADMIN_HEADLINE, NOT_ADMIN_DETAIL, None)
     return GrantCopy(ASK_HEADLINE, ASK_DETAIL, ASK_PRIMARY_LABEL)
 
 

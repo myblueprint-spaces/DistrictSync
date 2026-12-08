@@ -124,6 +124,10 @@ space_lg = 16
 space_xl = 24
 space_2xl = 32
 
+# Layout widths. The app body's reading column is at most this wide, centred, and shrinks to a narrower window
+# (``shell.centred_cap``, DSYNC-118).
+width_reading = 960
+
 # Corner-radius scale.
 radius_sm = 8
 radius_md = 10

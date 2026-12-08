@@ -586,6 +586,7 @@ _NO_RETRY_STEPS = frozenset(
         ProvisionStep.OVERRIDE,
         ProvisionStep.SOURCE,
         ProvisionStep.PRE_EXISTING,
+        ProvisionStep.PRE_EXISTING_UPDATER,
         ProvisionStep.VERIFY,
         ProvisionStep.ROLLBACK,
         ProvisionStep.PRUNE,
