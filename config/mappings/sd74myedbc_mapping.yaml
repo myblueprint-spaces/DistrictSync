@@ -1,6 +1,6 @@
 # SD74 - Inherits from standard MyEducation BC mapping
 # Differences: source file names, column casing, custom email, fixed dates,
-#              different Name config for classes, swapped legal/usual name fields
+#              different Name config for classes, usual name in both name pairs
 _base: myedbc
 version: '1.16'
 sis: MyEducationBC
@@ -28,8 +28,12 @@ mappings:
       "First Name": "Usual first name"
       "Last Name": "Usual surname"
       "SchoolCode": "School number"
-      "Preferred First Name": "Legal first name"
-      "Preferred Last Name": "Legal surname"
+      # Preferred also carries the USUAL name: the product names an account from the preferred
+      # fields (first sign-in, and the import), so a legal name here surfaced in SpacesEDU for
+      # students whose legal and usual names differ. The district wants the usual name everywhere
+      # (2026-12-08); the legal name is not shipped.
+      "Preferred First Name": "Usual first name"
+      "Preferred Last Name": "Usual surname"
       "Email Address":
         format: "{student number}@sd74.bc.ca"
 

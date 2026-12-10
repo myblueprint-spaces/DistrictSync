@@ -446,13 +446,16 @@ class TestDistrictConfigEquivalence:
         assert cfg.mappings["Classes"].source_files["student_schedule"] == "studentcourseselection.txt"
         assert cfg.mappings["Enrollments"].source_files["student_schedule"] == "studentcourseselection.txt"
 
-    def test_sd74_swapped_name_columns(self):
+    def test_sd74_usual_name_in_both_name_pairs(self):
         cfg = load_config("sd74myedbc")
         students_fm = cfg.get_raw_field_map("Students")
         assert students_fm["First Name"] == "Usual first name"
         assert students_fm["Last Name"] == "Usual surname"
-        assert students_fm["Preferred First Name"] == "Legal first name"
-        assert students_fm["Preferred Last Name"] == "Legal surname"
+        # The legal name is never shipped: the product names accounts from the preferred fields.
+        assert students_fm["Preferred First Name"] == "Usual first name"
+        assert students_fm["Preferred Last Name"] == "Usual surname"
+        assert "Legal first name" not in students_fm.values()
+        assert "Legal surname" not in students_fm.values()
 
     def test_sd74_family_source(self):
         cfg = load_config("sd74myedbc")
