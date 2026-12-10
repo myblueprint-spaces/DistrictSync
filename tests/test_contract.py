@@ -532,13 +532,6 @@ def _create_sd45_inputs(d: Path) -> None:
 
 def _create_sd74_inputs(d: Path) -> None:
     _write_student_demographic(d, "StudentDemographicInformation.txt")
-    # SD74 ships the USUAL name in both name pairs, and its export populates every usual
-    # name (MyEd defaults usual to legal; 1566/1566 on the 2026-12-10 drop), so the fixture
-    # carries usual names too rather than the shared blanks.
-    demo = pd.read_csv(d / "StudentDemographicInformation.txt", dtype=str, keep_default_na=False)
-    demo["Usual First Name"] = demo["Legal First Name"]
-    demo["Usual surname"] = demo["Legal Surname"]
-    demo.to_csv(d / "StudentDemographicInformation.txt", index=False)
     _write_staff(d, "StaffInformation.txt")
     _write_base_schedule(d, "studentcourseselection.txt", section_col="Section")
     _write_course_info(d)

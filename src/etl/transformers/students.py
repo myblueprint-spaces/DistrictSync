@@ -109,10 +109,10 @@ class StudentTransformer(BaseTransformer):
         First Name and Last Name are required by the Advanced CSV spec. A district may
         map the primary name and the Preferred-name output to different source columns;
         when that leaves a required name blank but a preferred-name value is available,
-        fall back to it so the required field is never empty needlessly. Where both
-        come from the same column (SD74 since DSYNC-124: the usual name in both pairs,
-        the legal name never shipped) this is a no-op, and a student with a blank usual
-        name is left out with the required-value note rather than rescued.
+        fall back to it so the required field is never empty needlessly. A per-row
+        source fallback is the mapping's own job (``FieldTransform.fallback``, config
+        1.17): SD74 maps every name field as the usual name with the legal name as its
+        fallback (DSYNC-124), so this coalesce finds nothing left to fill there.
         """
         for primary, fallback in (
             ("First Name", "Preferred First Name"),

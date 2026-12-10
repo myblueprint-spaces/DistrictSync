@@ -265,10 +265,18 @@ class ConfigCarrierField(ConfiguredField):
 
 
 class FieldTransform(ConfiguredField):
-    """Column mapping with an optional transform function (e.g., grade_to_ceds)."""
+    """Column mapping with an optional transform function (e.g., grade_to_ceds).
+
+    ``fallback`` (config 1.17, DSYNC-124) names a second source column read only where
+    ``column`` is blank (missing, empty or whitespace) on a row: SD74 ships the usual name
+    and falls back to the legal name only for a student with no usual name. The fallback
+    is optional — absent from the source, it is simply not used — and any ``transform``
+    runs on the coalesced value.
+    """
 
     column: str
     transform: str = ""
+    fallback: str = ""
 
     def apply(
         self,
@@ -279,11 +287,20 @@ class FieldTransform(ConfiguredField):
         context: TransformContextLike,
     ) -> Any:
         column_name = self.column.lower()
-        if column_name not in working.columns:
+        fallback_name = self.fallback.strip().lower()
+        has_fallback = bool(fallback_name) and fallback_name in working.columns
+        if column_name not in working.columns and not has_fallback:
             # Intended blank: the config column is absent from the frame.
             # NOT an error — the caller does not record it.
             return pd.NA
-        series = working[column_name]
+        if column_name in working.columns:
+            series = working[column_name]
+        else:
+            series = pd.Series(pd.NA, index=working.index, dtype="object")
+        if has_fallback:
+            series = series.copy()
+            blank = series.isna() | series.astype("string").str.strip().fillna("").str.lower().isin(["", "nan"])
+            series.loc[blank] = working.loc[blank, fallback_name]
         if not self.transform:
             return series
         if self.transform not in host.ALLOWED_TRANSFORMS:
@@ -1439,6 +1456,8 @@ class MappingConfig(BaseModel):
                 ft_dict: dict[str, Any] = {"column": val.column}
                 if val.transform:
                     ft_dict["transform"] = val.transform
+                if val.fallback:
+                    ft_dict["fallback"] = val.fallback
                 raw[key] = ft_dict
             elif isinstance(val, FieldFixedValue):
                 raw[key] = {"value": val.value}

@@ -2,7 +2,7 @@
 # Differences: source file names, column casing, custom email, fixed dates,
 #              different Name config for classes, usual name in both name pairs
 _base: myedbc
-version: '1.16'
+version: '1.17'
 sis: MyEducationBC
 district_name: SD74 - Gold Trail School District
 # The district's PUBLIC staff email domain. It scopes which district rows this
@@ -25,15 +25,16 @@ mappings:
     field_map:
       "User ID": "Student number"
       "Student Number": "Student number"
-      "First Name": "Usual first name"
-      "Last Name": "Usual surname"
-      "SchoolCode": "School number"
-      # Preferred also carries the USUAL name: the product names an account from the preferred
-      # fields (first sign-in, and the import), so a legal name here surfaced in SpacesEDU for
+      # Every name field carries the USUAL name: the product names an account from the preferred
+      # fields (first sign-in, and the import), so a legal name there surfaced in SpacesEDU for
       # students whose legal and usual names differ. The district wants the usual name everywhere
-      # (2026-12-08); the legal name is not shipped.
-      "Preferred First Name": "Usual first name"
-      "Preferred Last Name": "Usual surname"
+      # (2026-12-08, DSYNC-124). The legal name is read only where a student has no usual name
+      # (`fallback`, config 1.17), so such a student is still sent rather than left out.
+      "First Name": {column: "Usual first name", fallback: "Legal first name"}
+      "Last Name": {column: "Usual surname", fallback: "Legal surname"}
+      "SchoolCode": "School number"
+      "Preferred First Name": {column: "Usual first name", fallback: "Legal first name"}
+      "Preferred Last Name": {column: "Usual surname", fallback: "Legal surname"}
       "Email Address":
         format: "{student number}@sd74.bc.ca"
 

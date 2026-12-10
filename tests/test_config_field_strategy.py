@@ -127,6 +127,46 @@ class TestFieldTransformApply:
         assert ctx.data_errors[0]["failed_rows"] == 1
 
 
+class TestFieldTransformFallback:
+    """``fallback`` (config 1.17, DSYNC-124): read a second column only where ``column`` is blank."""
+
+    def test_blank_cells_take_the_fallback_and_filled_cells_keep_the_column(self):
+        working = pd.DataFrame({"usual": ["Kim", "", None, "  ", "nan"], "legal": ["Kimberly", "Jo", "Al", "Bo", "Cy"]})
+        out = _apply({"Name": FieldTransform(column="Usual", fallback="Legal")}, working)
+        assert list(out["Name"]) == ["Kim", "Jo", "Al", "Bo", "Cy"]
+
+    def test_no_blank_means_the_fallback_column_is_never_read(self):
+        # Positive twin: with every usual value present, the output IS the usual column.
+        working = pd.DataFrame({"usual": ["Kim", "Lee"], "legal": ["Kimberly", "Leland"]})
+        out = _apply({"Name": FieldTransform(column="usual", fallback="legal")}, working)
+        assert list(out["Name"]) == ["Kim", "Lee"]
+
+    def test_an_absent_fallback_column_changes_nothing(self):
+        working = pd.DataFrame({"usual": ["Kim", ""]})
+        out = _apply({"Name": FieldTransform(column="usual", fallback="legal")}, working)
+        assert list(out["Name"]) == ["Kim", ""]
+
+    def test_an_absent_primary_column_reads_the_fallback(self):
+        working = pd.DataFrame({"legal": ["Kimberly"]})
+        out = _apply({"Name": FieldTransform(column="usual", fallback="legal")}, working)
+        assert list(out["Name"]) == ["Kimberly"]
+
+    def test_the_transform_runs_on_the_coalesced_value(self):
+        working = pd.DataFrame({"grade": ["", "K"], "alt": ["1", "9"]})
+        out = _apply({"Grade": FieldTransform(column="grade", fallback="alt", transform="grade_to_ceds")}, working)
+        assert list(out["Grade"]) == ["01", "KG"]
+
+    def test_the_working_frame_is_not_mutated(self):
+        working = pd.DataFrame({"usual": [""], "legal": ["Jo"]})
+        _apply({"Name": FieldTransform(column="usual", fallback="legal")}, working)
+        assert list(working["usual"]) == [""]
+
+    def test_the_yaml_shape_classifies_as_a_transform(self):
+        spec = ensure_field_mapping({"column": "Usual first name", "fallback": "Legal first name"})
+        assert isinstance(spec, FieldTransform)
+        assert spec.fallback == "Legal first name"
+
+
 class TestFieldFixedValueApply:
     def test_fills_every_row_with_the_literal(self):
         working = pd.DataFrame({"x": ["a", "b"]})
