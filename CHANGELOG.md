@@ -47,6 +47,10 @@ Per-release download links and auto-generated commit notes live on the
 
 ### Fixed
 
+- **SD74: students now appear under their usual name everywhere.** SpacesEDU names a student's account from the
+  Preferred First Name and Preferred Last Name fields, which SD74's sync filled from the legal name, so a student
+  whose legal and usual names differ saw their legal name. Both Preferred fields now carry the usual name, the
+  same as First Name and Last Name, and the legal name is no longer sent. Only SD74's output changes (DSYNC-124).
 - **Setting up a server over remote PowerShell or SSH now works.** On Server Core managed over remote
   PowerShell (WinRM) or SSH, `DistrictSync.exe --machine-setup` stopped with "Could not start the shared-settings
   change", and every later step was refused because the computer was not set up. When you run DistrictSync from an
