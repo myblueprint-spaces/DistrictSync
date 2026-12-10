@@ -446,13 +446,19 @@ class TestDistrictConfigEquivalence:
         assert cfg.mappings["Classes"].source_files["student_schedule"] == "studentcourseselection.txt"
         assert cfg.mappings["Enrollments"].source_files["student_schedule"] == "studentcourseselection.txt"
 
-    def test_sd74_swapped_name_columns(self):
+    def test_sd74_usual_name_in_both_name_pairs(self):
         cfg = load_config("sd74myedbc")
         students_fm = cfg.get_raw_field_map("Students")
-        assert students_fm["First Name"] == "Usual first name"
-        assert students_fm["Last Name"] == "Usual surname"
-        assert students_fm["Preferred First Name"] == "Legal first name"
-        assert students_fm["Preferred Last Name"] == "Legal surname"
+        # The usual name everywhere (DSYNC-124): the product names accounts from the preferred
+        # fields. The legal name is only the per-row fallback for a student with no usual name.
+        first = {"column": "Usual first name", "fallback": "Legal first name"}
+        last = {"column": "Usual surname", "fallback": "Legal surname"}
+        assert students_fm["First Name"] == first
+        assert students_fm["Last Name"] == last
+        assert students_fm["Preferred First Name"] == first
+        assert students_fm["Preferred Last Name"] == last
+        assert "Legal first name" not in students_fm.values()
+        assert "Legal surname" not in students_fm.values()
 
     def test_sd74_family_source(self):
         cfg = load_config("sd74myedbc")

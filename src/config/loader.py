@@ -69,7 +69,7 @@ from src.utils.paths import bundle_mappings_dir, user_mappings_dir
 logger = logging.getLogger(__name__)
 
 # Supported mapping-config format version (derived from the bundled configs,
-# which declare 1.0–1.16 today). Bump MINOR when the bundled configs start
+# which declare 1.0–1.17 today). Bump MINOR when the bundled configs start
 # using new same-major ETL-AFFECTING features; bump MAJOR only on a breaking
 # config-format change (and migrate every bundled config in the same release,
 # so the bundled set always loads clean against these constants).
@@ -110,9 +110,11 @@ logger = logging.getLogger(__name__)
 # of silently ignoring the key (DECISIONS 2026-09-30, the v3.26.0 merge). 1.16
 # (DSYNC-86, 2026-11-19) likewise: the `coteachers_include_non_primary` opt-in ships
 # with its first and only consumer, sd74myedbc, which declares quoted '1.16'.
+# 1.17 (DSYNC-124, 2026-12-10) likewise: a field mapping's optional `fallback` source
+# column ships with its first and only consumer, sd74myedbc, which declares quoted '1.17'.
 # (Pinned by tests/test_config_version_gate.py::TestDeclaredRangeVersusSupported.)
 SUPPORTED_CONFIG_MAJOR = 1
-SUPPORTED_CONFIG_MINOR = 16
+SUPPORTED_CONFIG_MINOR = 17
 
 
 def _search_dirs(explicit: Optional[Path]) -> list[Path]:
