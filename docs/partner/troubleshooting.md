@@ -19,7 +19,7 @@
    ```
 
 3. **All students are inactive** — Only `Active` enrollment status is exported.
-   - Run with `--quality` to get a breakdown: `DistrictSync-windows.exe --sis myedbc --input ... --output ... --quality`
+   - Run with `--quality` to get a breakdown: `DistrictSync.exe --sis myedbc --input ... --output ... --quality`
 
 ---
 

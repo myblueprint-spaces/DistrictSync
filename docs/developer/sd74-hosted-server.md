@@ -1,5 +1,11 @@
 # Runbook: the hosted SD74 server (installer build)
 
+> **Historical: the per-user installer (v3.30.0).** The SD74 server moved to the machine-wide `DistrictSync.msi` (v3.31.0
+> fresh install; v3.31.1 upgrade over it). Install, upgrade and remove it with the
+> [IT deployment guide](../partner/it-deployment.md). `DistrictSync-Setup.exe` is no longer published from v3.32.0
+> (DSYNC-104), so the steps below only work with an older release's Setup fetched by its tag URL; they are kept as the
+> record of the v3.30.0 setup and for a copy still installed that way.
+
 myBlueprint runs DistrictSync on its own Windows server for SD74. SD74 delivers raw MyEducation BC General Data Extracts (GDE) to us by SFTP; this server converts them nightly and delivers the Advanced CSV to SpacesEDU. This page is how that server is installed from the **public release page, exactly as a district would** (first done for v3.30.0, DSYNC-87). It holds no host names, account names, passwords or district data; keep those in the team's password manager and server notes.
 
 ## Before you start
@@ -15,7 +21,7 @@ From the release page, as a customer would:
 
 - Release page: `https://github.com/myblueprint-spaces/DistrictSync/releases`
 - This version: `https://github.com/myblueprint-spaces/DistrictSync/releases/download/v3.30.0/DistrictSync-Setup.exe`
-- Always the newest: `https://github.com/myblueprint-spaces/DistrictSync/releases/latest/download/DistrictSync-Setup.exe`
+- (The `releases/latest/download/DistrictSync-Setup.exe` permalink stops resolving once v3.32.0 is the latest release.)
 
 Check it before running it, in PowerShell:
 

@@ -45,6 +45,13 @@ Per-release download links and auto-generated commit notes live on the
   will keep itself up to date from then on. The single-file `DistrictSync-windows.exe` is
   still published and works as before (DSYNC-60 to DSYNC-68, DSYNC-87).
 
+### Removed
+
+- **The single-file `DistrictSync-windows.exe` and the per-user `DistrictSync-Setup.exe` downloads** (v3.32.0,
+  DSYNC-105, DSYNC-104). Windows now ships only the machine-wide `DistrictSync.msi`. A copy you already run keeps
+  working, nightly sync included; to move, install the MSI and see "Moving an existing copy" in the IT deployment
+  guide. Older releases keep their assets. Linux and macOS downloads are unchanged.
+
 ### Fixed
 
 - **SD74: students now appear under their usual name everywhere.** SpacesEDU names a student's account from the

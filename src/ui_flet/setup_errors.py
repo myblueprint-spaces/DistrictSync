@@ -501,13 +501,14 @@ ACCOUNT_NOT_FOUND_COPY = (
 # Plan 0055 G0 - a per-user installed copy cannot run as another account        #
 # --------------------------------------------------------------------------- #
 # ONE source for the Setup field note (before the press) and the refusal (after it, from the engine
-# floor or the pre-prompt provisioning check). Names the fix that exists today: the single-file
-# download in a folder the account can read. Echoes no account and no path from this computer.
+# floor or the pre-prompt provisioning check). Names the fix that exists today: the machine-wide
+# installer, the only Windows download since v3.32.0 (DSYNC-104/105 retired the single-file exe and
+# the per-user Setup). Echoes no account and no path from this computer.
 INSTALL_NOT_SHAREABLE_COPY = (
     "This copy of DistrictSync is installed for your Windows account only, so a different account "
     "can't run it and the nightly sync would never start. To run it as a service account or managed "
-    "service account, use the single-file download (DistrictSync-windows.exe) saved in a folder that "
-    "account can read, such as C:\\DistrictSync, and schedule it from there."
+    "service account, install the machine-wide installer (DistrictSync.msi), which installs "
+    "DistrictSync for every account on this computer, and schedule it from that copy."
 )
 INSTALL_NOT_SHAREABLE_REFUSAL_COPY = (
     INSTALL_NOT_SHAREABLE_COPY + " Nothing was changed and no permission prompt was shown."

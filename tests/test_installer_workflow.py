@@ -1,15 +1,16 @@
-"""DSYNC-67 (plan 0054 S6a) and DSYNC-87: the shape of the installer jobs in ``release.yml``.
+"""DSYNC-67 (plan 0054 S6a) and plan 0055: the shape of the installer jobs in ``release.yml``.
 
 The workflow is proven by running it (a dispatch, quoted in the pull request); these tests pin the properties that must
-hold on every future edit: the installer is built on a dispatch (the rehearsal, which publishes nothing) and on a ``v*`` tag
-(the release attaches it as ``DistrictSync-Setup.exe`` with its checksum - owner decision 2026-11-19, the R15 exception), no
-job ever publishes a feed file, only the signing jobs hold ``id-token: write`` and both sit in the ``release`` environment,
-the read key for the private package reaches only a checkout step, vpk matches the pinned ``velopack`` package, and the
+hold on every future edit: the installer is built on a dispatch (the rehearsal, which publishes nothing) and on a ``v*`` tag,
+no job ever publishes a feed file, only the ONE signing job holds ``id-token: write`` and sits in the ``release``
+environment, the read key for the private package reaches only a checkout step, vpk matches the pinned ``velopack`` package, and the
 one-folder pack cannot drift from the one in ``flet-pack.yml``. Plan 0055 R1 (DSYNC-103): on a tag the same ``installer-msi``
 job builds ONE MSI at the tag's version, and ``publish-release`` attaches it as ``DistrictSync.msi`` beside the Group
 Policy templates zip; the asset names are pinned against the IT deployment guide and ``release.md``. A dispatch with
 ``msi_path: release-shape`` takes the tag's MSI steps and runs ``publish-dry``, which assembles the would-be release
 through the SAME local action as ``publish-release`` (``.github/actions/release-assets``) and publishes nothing.
+v3.32.0 (DSYNC-104/105): the per-user ``DistrictSync-Setup.exe`` and the one-file ``DistrictSync-windows.exe`` are no
+longer built, signed or attached; Windows ships only the MSI (``TestRetiredWindowsDownloads``).
 """
 
 from __future__ import annotations
@@ -76,26 +77,19 @@ def _evaluate(expr: str, ctx: dict[str, str]):
 
 
 class TestWhenTheInstallerIsBuiltAndPublished:
-    def test_both_installer_jobs_run_on_a_dispatch_and_on_a_version_tag_only(self):
-        for job in ("installer-build", "installer-windows"):
-            assert (
-                JOBS[job]["if"] == "github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')"
-            ), job
+    def test_the_installer_build_runs_on_a_dispatch_and_on_a_version_tag_only(self):
+        # installer-msi adds a refusal of a dispatch from a tag (TestTheMachineWideMsiRehearsal).
+        assert (
+            JOBS["installer-build"]["if"]
+            == "github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')"
+        )
 
     def test_publish_release_runs_on_a_pushed_tag_only_so_no_dispatch_publishes_anything(self):
         # A dispatch run FROM a tag also has refs/tags/v...: the event check keeps a release-shape dispatch out.
         assert JOBS["publish-release"]["if"] == "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')"
 
-    def test_publish_release_attaches_the_signed_setup_with_its_checksum(self):
-        assert set(JOBS["publish-release"]["needs"]) == {
-            "build-flet",
-            "sign-windows",
-            "installer-windows",
-            "installer-msi",
-        }
-        assert "name: DistrictSync-windows-installer-signed" in _PUBLISH_TEXT
-        assert "artifacts/DistrictSync-Setup.exe" in _PUBLISH_TEXT  # the files: list
-        assert "DistrictSync-Setup.exe" in _summed_assets()  # and SHA256SUMS.txt
+    def test_publish_release_waits_for_the_linux_and_macos_builds_and_the_msi_only(self):
+        assert set(JOBS["publish-release"]["needs"]) == {"build-flet", "installer-msi"}
 
     def test_no_feed_file_is_published(self):
         # Until S8 the build carries no feed host or trusted key; a published nupkg or manifest would be a feed nobody reads.
@@ -109,8 +103,6 @@ class TestWhenTheInstallerIsBuiltAndPublished:
         """DSYNC-113: the app's stamp and every vpk --packVersion are derived by scripts/release_version.py (its rules,
         the tag's or the rehearsal's 0.0.<run>, are pinned in tests/test_release_version.py)."""
         assert "python scripts/release_version.py stamp" in _steps_text("installer-build")
-        assert "$version = python scripts/release_version.py version" in _steps_text("installer-windows")
-        assert "--packVersion $version" in _steps_text("installer-windows")
         assert "python scripts/release_version.py msi-versions" in _steps_text("installer-msi")
         assert "$version = python scripts/release_version.py version" in _steps_text("installer-msi")
         assert "--packVersion $pair[0]" in _steps_text("installer-msi")
@@ -134,11 +126,8 @@ class TestWhenTheInstallerIsBuiltAndPublished:
         pack = index(lambda s: "flet pack src/main.py" in str(s.get("run", "")))
         assert python < stamp < pack
 
-    def test_the_installed_app_is_checked_against_its_package_on_every_installer_path(self):
-        """On a tag AND a rehearsal (installer-windows), and after the MSI upgrade with the MSI's own version."""
-        windows = _steps_text("installer-windows")
-        assert 'python scripts/release_version.py check-installed --root "$LOCALAPPDATA/$PACK_ID"' in windows
-        assert windows.index("check-installed") < windows.index("--cli-smoke")  # before the smokes use the copy
+    def test_the_installed_app_is_checked_against_its_package_and_the_msi_after_the_upgrade(self):
+        """On both paths, with the MSI's own version; on the rehearsal after the N+1 upgrade."""
         msi = _steps_text("installer-msi")
         assert 'python scripts/release_version.py check-installed --root "$INSTALL_ROOT" --msi' in msi
         assert msi.index('msi-n1.msi`" /qn') < msi.index("check-installed")  # after the N+1 upgrade
@@ -147,16 +136,23 @@ class TestWhenTheInstallerIsBuiltAndPublished:
         assert "pull_request" not in TRIGGERS and "pull_request_target" not in TRIGGERS
         assert TRIGGERS["push"] == {"tags": ["v*"]} and "workflow_dispatch" in TRIGGERS
 
-    def test_the_existing_jobs_are_all_still_there(self):
-        assert {"ci-green", "build-flet", "sign-windows", "publish-release"} <= set(JOBS)
+    def test_the_jobs_are_exactly_these(self):
+        assert set(JOBS) == {
+            "ci-green",
+            "build-flet",
+            "installer-build",
+            "installer-msi",
+            "publish-release",
+            "publish-dry",
+        }
 
 
 class TestWhoHoldsWhat:
-    def test_only_the_signing_jobs_hold_id_token_and_both_are_in_the_release_environment(self):
+    def test_only_the_msi_job_holds_id_token_and_it_is_in_the_release_environment(self):
         holders = {n for n, j in JOBS.items() if (j.get("permissions") or {}).get("id-token") == "write"}
-        assert holders == {"sign-windows", "installer-windows", "installer-msi"}
-        for name in holders:
-            assert JOBS[name]["environment"] == "release", name
+        assert holders == {"installer-msi"}
+        assert JOBS["installer-msi"]["environment"] == "release"
+        assert {n for n, j in JOBS.items() if "environment" in j} == holders  # no other job waits on the approval
 
     def test_the_build_job_has_no_azure_scope_and_no_environment(self):
         build = JOBS["installer-build"]
@@ -199,14 +195,14 @@ class TestWhoHoldsWhat:
 
 class TestThePackAndTheTools:
     def test_vpk_is_the_version_of_the_pinned_velopack_package(self):
-        assert f"dotnet tool install --global vpk --version {VELOPACK_VERSION}" in _steps_text("installer-windows")
+        assert f"dotnet tool install --global vpk --version {VELOPACK_VERSION}" in _steps_text("installer-msi")
 
     def test_the_pack_id_and_title_are_the_decided_ones(self):
-        assert JOBS["installer-windows"]["env"]["PACK_ID"] == "myBlueprint.DistrictSync"
-        assert "--packTitle DistrictSync" in _steps_text("installer-windows")
+        assert JOBS["installer-msi"]["env"]["PACK_ID"] == "myBlueprint.DistrictSync"
+        assert "--packTitle DistrictSync" in _steps_text("installer-msi")
 
     def test_the_signing_job_packs_signed_and_never_uploads_to_a_release_or_the_feed_itself(self):
-        text = _steps_text("installer-windows")
+        text = _steps_text("installer-msi")
         assert "--azureTrustedSignFile" in text
         for forbidden in ("gh release", "action-gh-release", "az storage", "upload-batch"):
             assert forbidden not in text
@@ -230,9 +226,9 @@ class TestThePackAndTheTools:
             assert module in text
 
     def test_the_signed_files_are_verified_with_a_timestamp_and_the_install_is_smoked_then_removed(self):
-        text = _steps_text("installer-windows")
+        text = _steps_text("installer-msi")
         assert "TimeStamperCertificate" in text and "signtool.exe" in text
-        assert "--artifact installed" in text and "uninstall --silent" in text
+        assert "--artifact installed" in text and "/x " in text
         assert "flet_view" in text and "flet.exe" in text and "Update.exe" in text
 
 
@@ -402,31 +398,30 @@ class TestTheMsiRelease:
         pack = _step(self._JOB, "Pack the MSIs")["run"]
         assert "$env:MSI_PACKS" in pack and "--msi --instLocation PerMachine" in pack
 
-        # The fallback signer is the same action, account and timestamping as sign-windows, on both paths.
-        def signer(job):
-            hit = [s for s in JOBS[job]["steps"] if str(s.get("uses", "")).startswith("azure/trusted-signing-action@")]
-            assert len(hit) == 1
-            return hit[0]
-
-        mine, theirs = signer(self._JOB), signer("sign-windows")
-        assert mine["uses"] == theirs["uses"] and mine["if"] == "env.MSI_SIGNED_BY_VPK != 'True'"
-        shared = (
-            "endpoint",
-            "trusted-signing-account-name",
-            "certificate-profile-name",
-            "file-digest",
-            "timestamp-rfc3161",
-        )
-        assert {k: mine["with"][k] for k in shared} == {k: theirs["with"][k] for k in shared}
+        # The fallback signer: the one signing account, profile and timestamping (the identity the retired one-file
+        # exe's sign-windows used), on both paths.
+        hit = [
+            s for s in JOBS[self._JOB]["steps"] if str(s.get("uses", "")).startswith("azure/trusted-signing-action@")
+        ]
+        assert len(hit) == 1
+        mine = hit[0]
+        assert mine["if"] == "env.MSI_SIGNED_BY_VPK != 'True'"
+        assert {k: v for k, v in mine["with"].items() if k not in ("files-folder", "files-folder-filter")} == {
+            "endpoint": "${{ vars.SIGNING_ENDPOINT }}",
+            "trusted-signing-account-name": "${{ vars.SIGNING_ACCOUNT_NAME }}",
+            "certificate-profile-name": "${{ vars.SIGNING_CERTIFICATE_PROFILE_NAME }}",
+            "file-digest": "SHA256",
+            "timestamp-rfc3161": "http://timestamp.acs.microsoft.com",
+            "timestamp-digest": "SHA256",
+        }
         assert mine["with"]["files-folder-filter"] == "msi"
         login = [s for s in JOBS[self._JOB]["steps"] if str(s.get("uses", "")).startswith("azure/login@")]
-        assert len(login) == 1 and "if" not in login[0] and login[0]["with"] == _azure_login("sign-windows")["with"]
-
-
-def _azure_login(job: str) -> dict:
-    hit = [s for s in JOBS[job]["steps"] if str(s.get("uses", "")).startswith("azure/login@")]
-    assert len(hit) == 1
-    return hit[0]
+        assert len(login) == 1 and "if" not in login[0]
+        assert login[0]["with"] == {
+            "client-id": "${{ vars.AZURE_CLIENT_ID }}",
+            "tenant-id": "${{ vars.AZURE_TENANT_ID }}",
+            "subscription-id": "${{ vars.AZURE_SUBSCRIPTION_ID }}",
+        }
 
 
 def _publish_step(name_prefix: str) -> dict:
@@ -482,7 +477,7 @@ class TestPublishingTheMsiAndTheTemplates:
     def test_the_msi_and_the_templates_are_attached(self):
         assets = _published_assets()
         assert "DistrictSync.msi" in assets and "DistrictSync-GroupPolicy.zip" in assets
-        assert {"DistrictSync-Setup.exe", "DistrictSync-windows.exe", "DistrictSync-linux"} <= set(assets)  # kept
+        assert "DistrictSync-linux" in assets
         assert {"DistrictSync-macos.dmg", "DistrictSync-macos", "SHA256SUMS.txt"} <= set(assets)
 
     def test_sha256sums_lists_every_attached_asset_and_the_folder_holds_nothing_else(self):
@@ -493,7 +488,7 @@ class TestPublishingTheMsiAndTheTemplates:
         assert "DistrictSync.msi" in summed and "DistrictSync-GroupPolicy.zip" in summed  # positive twin
         assert 'if [ "$have" != "$want" ]; then' in step["run"]  # artifacts/ IS the would-be release
         rename = _publish_step("Rename and mark executables")["run"]
-        assert "rmdir artifacts/windows artifacts/linux artifacts/macos artifacts/installer artifacts/msi" in rename
+        assert "rmdir artifacts/linux artifacts/macos artifacts/msi" in rename
 
     def test_the_release_notes_list_both_and_say_what_is_not_live(self):
         release = [s for s in JOBS["publish-release"]["steps"] if str(s.get("uses", "")).startswith("softprops/")][0]
@@ -684,3 +679,78 @@ class TestTheReleaseShapeDryMode:
     def test_the_notes_have_one_row_per_summed_asset(self):
         rows = re.findall(r"^\| [^|]+ \| `([^`]+)`", _NOTES, re.M)
         assert sorted(rows) == sorted(_summed_assets())
+
+
+_RETIRED = ("DistrictSync-windows.exe", "DistrictSync-Setup.exe")
+
+
+class TestRetiredWindowsDownloads:
+    """v3.32.0 (DSYNC-104, DSYNC-105): Windows ships only ``DistrictSync.msi``. The one-file exe and the per-user Setup
+    are not built, signed, summed or attached, and the release notes say so. Code serving copies already installed
+    stays; only the downloads stop."""
+
+    def test_the_exact_asset_list(self):
+        assert sorted(_published_assets()) == sorted(
+            [
+                "DistrictSync.msi",
+                "DistrictSync-GroupPolicy.zip",
+                "DistrictSync-linux",
+                "DistrictSync-macos.dmg",
+                "DistrictSync-macos",
+                "SHA256SUMS.txt",
+            ]
+        )
+
+    def test_neither_retired_download_is_attached_summed_or_assembled(self):
+        action = (_ASSETS_ACTION_DIR / "action.yml").read_text(encoding="utf8")
+        for name in _RETIRED:
+            assert name not in _published_assets() and name not in _summed_assets(), name
+            assert name not in action, name
+        downloads = [
+            s["with"]["name"] for s in ASSETS_ACTION["runs"]["steps"] if "download-artifact@" in str(s.get("uses"))
+        ]
+        assert sorted(downloads) == sorted(
+            ["DistrictSync-ubuntu-22.04", "DistrictSync-macos-latest", "DistrictSync-windows-msi-signed"]
+        )
+
+    def test_no_job_builds_signs_or_uploads_them(self):
+        text = (_WORKFLOWS / "release.yml").read_text(encoding="utf8")
+        for artifact in ("DistrictSync-windows-signed", "DistrictSync-windows-installer-signed", "-win-Setup.exe"):
+            assert artifact not in text, artifact
+        assert "sign-windows" not in JOBS and "installer-windows" not in JOBS
+        assert "DistrictSync-windows-msi-signed" in text  # positive twin
+
+    def test_the_release_build_drops_windows_from_the_one_file_matrix(self):
+        assert JOBS["build-flet"]["with"] == {"upload": True, "windows_onefile": False}
+        assert _one_file_matrix(linux_only=False, windows_onefile=False) == ["ubuntu-22.04", "macos-latest"]
+
+    def test_flet_verify_still_builds_all_three_and_a_pr_only_linux(self):
+        assert "windows_onefile" not in _load("flet-verify.yml")["jobs"]["pack"]["with"]
+        assert _load("flet-pack.yml")[True]["workflow_call"]["inputs"]["windows_onefile"]["default"] is True
+        assert _one_file_matrix(linux_only=False, windows_onefile=True) == [
+            "windows-latest",
+            "ubuntu-22.04",
+            "macos-latest",
+        ]
+        assert _one_file_matrix(linux_only=True, windows_onefile=True) == ["ubuntu-22.04"]
+        assert _one_file_matrix(linux_only=True, windows_onefile=False) == ["ubuntu-22.04"]
+
+    def test_the_release_notes_say_both_are_retired_and_existing_copies_keep_working(self):
+        para = [line for line in _NOTES.splitlines() if line.startswith("**Retired Windows downloads.**")]
+        assert len(para) == 1
+        for needle in (*_RETIRED, "no longer published", "keeps working", "#moving-an-existing-copy"):
+            assert needle in para[0], needle
+        rows = re.findall(r"^\| [^|]+ \| `([^`]+)`", _NOTES, re.M)
+        assert not set(rows) & set(_RETIRED)
+        guide = (_ROOT / "docs" / "partner" / "it-deployment.md").read_text(encoding="utf8")
+        assert "\n## Moving an existing copy\n" in guide  # the anchor the notes link to
+
+
+def _one_file_matrix(*, linux_only: bool, windows_onefile: bool) -> list[str]:
+    import json
+
+    flet_pack = _load("flet-pack.yml")
+    expr = flet_pack["jobs"]["pack"]["strategy"]["matrix"]["os"]
+    assert expr.startswith("${{ fromJSON(") and expr.endswith(") }}")
+    ctx = {"inputs.linux_only": linux_only, "inputs.windows_onefile": windows_onefile}
+    return json.loads(_evaluate(expr[len("${{ fromJSON(") : -len(") }}")], ctx))

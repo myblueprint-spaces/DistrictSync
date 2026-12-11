@@ -3,7 +3,9 @@ name: flet-pack
 # Reusable per-OS pack + smoke for the windowed/no-console/offline Flet exe of the
 # Flet-default entry point (src/main.py, no-argv branch). Called by release.yml (tag)
 # AND flet-verify.yml (PR/dispatch) — one matrix, two callers (anti-rot). This IS the
-# public Release builder: release.yml attaches these artifacts (one exe/OS + SHA-256).
+# public Release builder for Linux and macOS: release.yml attaches those artifacts (SHA-256 summed). Windows'
+# one-file exe is retired from releases (v3.32.0, DSYNC-105): release.yml sets `windows_onefile: false`, so it
+# is built and smoked only here on flet-verify's dispatch, as a packaging check.
 #
 # SECURITY (RC4): least-privilege by construction. A `flet pack` runs arbitrary PR
 # code, so this reusable workflow takes NO secrets and grants only read scope. On a PR
@@ -17,10 +19,11 @@ name: flet-pack
 #
 # ACTIONS MINUTES (DSYNC-56, owner decision 2026-11-04: "DistrictSync PRs Linux-only"):
 # a pull request packs and smokes the Linux leg only (`linux_only`, set by
-# flet-verify.yml on pull_request). workflow_dispatch and release.yml leave it off and
-# get all three OSes. macOS bills at 10x and Windows at 2x against the org's shared
-# quota, and a PR build is never shipped, so the full three-OS proof runs where it
-# matters: on dispatch and on every release, before anything is published.
+# flet-verify.yml on pull_request). workflow_dispatch leaves it off and gets all three
+# OSes; release.yml gets Linux and macOS (`windows_onefile: false`). macOS bills at 10x
+# and Windows at 2x against the org's shared quota, and a PR build is never shipped, so
+# the full proof runs where it matters: on dispatch and on every release, before
+# anything is published.
 on:
   workflow_call:
     inputs:
@@ -32,6 +35,10 @@ on:
         description: "Pack + smoke ubuntu-22.04 only (flet-verify.yml on pull_request)"
         type: boolean
         default: false
+      windows_onefile:
+        description: "Include the Windows one-file exe in the matrix. release.yml turns it off: that download is retired (v3.32.0, DSYNC-105)"
+        type: boolean
+        default: true
       windows_onedir:
         description: "Also build + smoke the one-folder Windows app (DSYNC-60): unsigned, uploaded as a test artifact only, never published"
         type: boolean
@@ -59,7 +66,8 @@ jobs:
         # base combination ADDS a job instead of filtering one out. Per-OS settings are
         # therefore derived from `runner.os` in the steps below (the `--add-data`
         # separator, the Windows-only `--icon`, the Windows-only `--require-close`).
-        os: ${{ fromJSON(inputs.linux_only && '["ubuntu-22.04"]' || '["windows-latest","ubuntu-22.04","macos-latest"]') }}
+        # windows_onefile off (release.yml) drops windows-latest; linux_only wins over it.
+        os: ${{ fromJSON(inputs.linux_only && '["ubuntu-22.04"]' || (inputs.windows_onefile && '["windows-latest","ubuntu-22.04","macos-latest"]' || '["ubuntu-22.04","macos-latest"]')) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:

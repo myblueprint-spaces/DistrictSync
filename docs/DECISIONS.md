@@ -3,6 +3,16 @@
 **Convention (adopted 2026-09-23):** every new entry carries a line `Supersedes: <date — title of the replaced entry>` (or `Supersedes: nothing`) directly under its heading, so a replaced decision is found by search rather than by reading prose.
 
 
+## 2026-12-10 - DSYNC-104/105: v3.32.0 stops building and publishing the one-file Windows exe and the per-user Setup
+
+Supersedes: plan 0055 G4 ("keep publishing the one-file exe until every known district is confirmed migrated"), already dropped by round 3 R3-3
+
+**Decided.** From v3.32.0 a release attaches `DistrictSync.msi`, `DistrictSync-GroupPolicy.zip`, the three Linux and macOS downloads and `SHA256SUMS.txt`, nothing else. `release.yml` loses `sign-windows` and `installer-windows`; `installer-msi` is the only job that holds `id-token: write` and the `release` environment. `build-flet` passes `flet-pack.yml`'s new `windows_onefile: false`, so a release does not build the Windows one-file exe; `flet-verify.yml`'s dispatch still packs and smokes it as a packaging check and never uploads it. App code that serves one-file and per-user copies stays, and the in-app "installed for your account only" copy now names the MSI.
+
+**Why.** Owner, 2026-12-10: "we cannot maintain onefile and installer it will drift". The MSI has full one-file parity (plan 0055 parity checklist) and was validated on real servers (v3.31.0 fresh install, v3.31.1 MSI upgrade on SD74).
+
+**Consequences.** Existing partners are not contacted (R3-3); their copies keep working. The permalinks `releases/latest/download/DistrictSync-windows.exe` and `…/DistrictSync-Setup.exe` stop resolving once v3.32.0 is latest; older releases keep their assets, so support can fetch one by explicit tag. Product-Integration-Validation was not consulted: no column or row-set changes.
+
 ## 2026-12-08 (later) - DSYNC-119 review: an already-elevated session runs the op in a DETACHED CHILD, never in process
 
 Supersedes: 2026-12-08 — DSYNC-119: an already-elevated session runs every elevated op directly (its in-process mechanism and its "Consequences" paragraph; the seal-refusal half stands, now keyed on the error class)

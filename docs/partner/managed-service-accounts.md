@@ -8,8 +8,8 @@ is no password for anybody to type, keep or rotate.
 first opened (see the [IT deployment guide](it-deployment.md)): your settings are already in the shared folder, so
 scheduling as a gMSA mainly gives that account access to it. If the administrator who schedules it still has
 DistrictSync settings of their own on this computer, anything the shared folder lacks is copied in and their own copy
-is set aside, as described below. The rest of this page applies as written. A copy installed with `DistrictSync-Setup.exe` (for one
-Windows account) cannot be scheduled as a gMSA at all.
+is set aside, as described below. The rest of this page applies as written. A copy installed with the older per-user `DistrictSync-Setup.exe` (for one
+Windows account; no longer published from v3.32.0) cannot be scheduled as a gMSA at all.
 
 **Read "What DistrictSync will do" before you start.** Scheduling the nightly sync as any account
 other than your own — a managed service account included — also moves this computer's DistrictSync
@@ -45,7 +45,7 @@ The middle row is what most districts use today. Two things push a district to t
 
 ---
 
-**Which download.** Use the single-file `DistrictSync-windows.exe`, saved in a folder the account can read (for example `C:\DistrictSync` or under `C:\Program Files`). The `DistrictSync-Setup.exe` installer installs DistrictSync for one Windows account only, so a managed service account cannot run that copy; DistrictSync says so and does not schedule it.
+**Which download.** Use the machine-wide installer, `DistrictSync.msi` (see the [IT deployment guide](it-deployment.md)). A district already running the single-file `DistrictSync-windows.exe` (no longer published from v3.32.0) can keep using it, saved in a folder the account can read (for example `C:\DistrictSync`). A copy installed with the older per-user `DistrictSync-Setup.exe` is for one Windows account only, so a managed service account cannot run it; DistrictSync says so and does not schedule it.
 
 ## The three prerequisites
 

@@ -10,11 +10,8 @@ runs:
   using: composite
   steps:
     # The download `name:` values MUST byte-match the upload names: flet-pack.yml's DistrictSync-<matrix.os>
-    # (windows-latest / ubuntu-22.04 / macos-latest), and release.yml's signing and installer jobs.
-    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-      with:
-        name: DistrictSync-windows-signed
-        path: artifacts/windows
+    # (ubuntu-22.04 / macos-latest), and release.yml's installer-msi. Windows ships only the MSI: the one-file exe
+    # and the per-user Setup are retired (v3.32.0, DSYNC-104/105).
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         name: DistrictSync-ubuntu-22.04
@@ -23,10 +20,6 @@ runs:
       with:
         name: DistrictSync-macos-latest
         path: artifacts/macos
-    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-      with:
-        name: DistrictSync-windows-installer-signed
-        path: artifacts/installer
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         name: DistrictSync-windows-msi-signed
@@ -43,14 +36,12 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        mv artifacts/windows/DistrictSync.exe          artifacts/DistrictSync-windows.exe
         mv artifacts/linux/DistrictSync                artifacts/DistrictSync-linux
         mv artifacts/macos/DistrictSync-macos.dmg      artifacts/DistrictSync-macos.dmg
         mv artifacts/macos/DistrictSync                artifacts/DistrictSync-macos
-        mv artifacts/installer/myBlueprint.DistrictSync-win-Setup.exe artifacts/DistrictSync-Setup.exe
         mv artifacts/msi/msi-release.msi               artifacts/DistrictSync.msi
         chmod +x artifacts/DistrictSync-linux artifacts/DistrictSync-macos
-        rmdir artifacts/windows artifacts/linux artifacts/macos artifacts/installer artifacts/msi
+        rmdir artifacts/linux artifacts/macos artifacts/msi
 
     # The layout an administrator copies into PolicyDefinitions (or the Central Store): the .admx at the top, the
     # .adml in its language folder. Exactly those two files, checked after zipping.
@@ -73,8 +64,7 @@ runs:
       shell: bash
       env:
         ASSETS: >-
-          DistrictSync.msi DistrictSync-GroupPolicy.zip DistrictSync-Setup.exe DistrictSync-windows.exe
-          DistrictSync-linux DistrictSync-macos.dmg DistrictSync-macos
+          DistrictSync.msi DistrictSync-GroupPolicy.zip DistrictSync-linux DistrictSync-macos.dmg DistrictSync-macos
       run: |
         set -euo pipefail
         cd artifacts

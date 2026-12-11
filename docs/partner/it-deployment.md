@@ -4,12 +4,13 @@ This guide is for the district IT person who installs DistrictSync on a server. 
 installer (`DistrictSync.msi`): what it installs, the one setup step an administrator does once, how the nightly
 sync is scheduled, how updates are controlled, and how to remove it.
 
-> **Status.** This guide describes the machine-wide installer for the release that first ships it: `DistrictSync.msi`
-> and the Group Policy templates (`DistrictSync-GroupPolicy.zip`) are attached to that release, each with its line in
-> the release's `SHA256SUMS.txt`. Until then they are not on the releases page.
+> **Status.** `DistrictSync.msi` and the Group Policy templates (`DistrictSync-GroupPolicy.zip`) are attached to every
+> release since v3.31.0, each with its line in the release's `SHA256SUMS.txt`. From v3.32.0 the MSI is the only
+> Windows download.
 
-**Who uses this installer.** New districts. A district already running the single-file `DistrictSync-windows.exe`
-or the per-user `DistrictSync-Setup.exe` does not have to change anything; move only if you want to (see
+**Who uses this installer.** Every new Windows install: from v3.32.0 it is the only Windows download. A district
+already running the single-file `DistrictSync-windows.exe` or the per-user `DistrictSync-Setup.exe` (both no longer
+published) does not have to change anything; those copies keep working. Move only if you want to (see
 [Moving an existing copy](#moving-an-existing-copy)).
 
 ---
