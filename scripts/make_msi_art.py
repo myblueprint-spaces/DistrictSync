@@ -29,7 +29,7 @@ TOP_BANNER = OUT_DIR / "top-banner.bmp"
 DIALOG = OUT_DIR / "dialog.bmp"
 BANNER_SIZE = (493, 58)
 DIALOG_SIZE = (493, 312)
-PANEL_WIDTH = 124  # the WiX Welcome/Finish text column starts at x=135
+PANEL_WIDTH = 124  # the WiX Welcome/Finish text starts at X=135 dialog units, about pixel 180 of this bitmap
 ICON = ROOT / "assets" / "districtsync.ico"
 
 
