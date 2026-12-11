@@ -214,10 +214,10 @@ Most districts use the standard 5-file rostering set. Some also use the myBluepr
 
 ## Running DistrictSync from the command line
 
-For servers with no desktop, or for scripted/scheduled runs, DistrictSync also works entirely from the command line — the same program file, run with arguments:
+For servers with no desktop, or for scripted/scheduled runs, DistrictSync also works entirely from the command line — the same program file, run with arguments. Installed with `DistrictSync.msi`, the program is `C:\Program Files\myBlueprint.DistrictSync\current\DistrictSync.exe`; an older single-file copy is the `DistrictSync-windows.exe` you saved.
 
 ```
-DistrictSync-windows.exe --sis myedbc --input C:\DistrictSync\input --output C:\DistrictSync\output
+DistrictSync.exe --sis myedbc --input C:\DistrictSync\input --output C:\DistrictSync\output
 ```
 
 Replace `myedbc` with your district's mapping name — for example `sd48myedbc` for a shipped district mapping, or `sd<number>custom` for one you set up yourself (its mapping file's name without `_mapping.yaml`) — and the folders as needed. Add `--sftp` to also deliver the files to SpacesEDU afterward, or `--dry-run` to preview the row counts without writing any files. See *Headless configuration* below for configuring SFTP credentials entirely by command line (no desktop app needed), and *Troubleshooting* for what each exit code means.

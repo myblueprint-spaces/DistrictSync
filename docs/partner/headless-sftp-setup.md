@@ -234,6 +234,11 @@ procedure.
     ```
 
 === "Windows Task Scheduler"
+    **Installed with `DistrictSync.msi`?** Register the nightly with
+    `--schedule-register` as the [IT deployment guide](it-deployment.md)
+    describes, not with raw `schtasks`. The commands below are for an older
+    single-file `DistrictSync-windows.exe` (no longer published from v3.32.0).
+
     On a machine **with a desktop**, use DistrictSync's own Setup → Schedule
     step instead of `schtasks` directly — it refuses to register a different
     account with no password, reports what Windows returns in plain language,

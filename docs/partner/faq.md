@@ -31,14 +31,14 @@ Other missing columns — typically because a different MyEd BC report was saved
 
 **Q: Can I run it manually?**
 
-Yes, at any time:
+Yes, at any time. Installed with `DistrictSync.msi`, the program is `C:\Program Files\myBlueprint.DistrictSync\current\DistrictSync.exe`; an older single-file copy is the `DistrictSync-windows.exe` you saved.
 ```cmd
-DistrictSync-windows.exe --sis myedbc --input C:\DistrictSync\input --output C:\DistrictSync\output
+DistrictSync.exe --sis myedbc --input C:\DistrictSync\input --output C:\DistrictSync\output
 ```
 
 Add `--sftp` to also upload after generating:
 ```cmd
-DistrictSync-windows.exe --sis myedbc --input ... --output ... --sftp
+DistrictSync.exe --sis myedbc --input ... --output ... --sftp
 ```
 
 **Q: Can I preview the output without writing files?**
@@ -166,7 +166,7 @@ Yes, by creating separate scheduled tasks with different `--sis`, `--input`, and
 
 **Q: Is there a desktop UI?**
 
-Yes — double-clicking `DistrictSync-windows.exe` (with no arguments) opens a native desktop window with six surfaces reached from the left navigation, in a fixed order: Home, Convert, Run History, Setup, Mapping, and Help. First-run **Setup** is a 5-step wizard that graduates into a **Settings** page once you finish. When run with `--sis`/`--input`/`--output` arguments (e.g. from Task Scheduler), it runs headlessly — no window opens.
+Yes — opening **DistrictSync** from the Start menu (or double-clicking `DistrictSync.exe` with no arguments) opens a native desktop window with six surfaces reached from the left navigation, in a fixed order: Home, Convert, Run History, Setup, Mapping, and Help. First-run **Setup** is a 5-step wizard that graduates into a **Settings** page once you finish. When run with `--sis`/`--input`/`--output` arguments (e.g. from Task Scheduler), it runs headlessly — no window opens.
 
 **Q: Can I customize field mappings without editing YAML?**
 
