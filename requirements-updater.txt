@@ -5,4 +5,4 @@
 # myb_desktop_updater itself is NOT listed here: it is built from a pinned commit of the private repository
 # and checked against a pinned SHA-256 by scripts/updater_package.py (the pins live in that script).
 # Its one runtime dependency is pinned here to the exact version both myBlueprint desktop tools verify with.
-cryptography==50.0.2
+cryptography==51.0.1
