@@ -11,6 +11,8 @@ Per-release download links and auto-generated commit notes live on the
 
 ### Added
 
+- **The installer is branded** (DSYNC-125). `DistrictSync.msi` shows the myBlueprint banner and welcome art,
+  the DistrictSync icon, and `myBlueprint Corp.` as the Publisher in Apps & features.
 - **A machine-wide installer for district servers** (attached to the release that first ships it).
   `DistrictSync.msi` installs DistrictSync for every
   account on the computer, in `C:\Program Files\myBlueprint.DistrictSync\`, so a service account or a managed

@@ -220,6 +220,9 @@ jobs:
       contents: read
     env:
       PACK_ID: myBlueprint.DistrictSync
+      # DSYNC-125: the MSI's branding - Apps & features' Publisher (vpk --packAuthors), the app icon, and the wizard
+      # art scripts/make_msi_art.py draws from tokens.py. The install checks assert the Publisher landed.
+      PUBLISHER: myBlueprint Corp.
       INSTALL_ROOT: C:\Program Files\myBlueprint.DistrictSync
       # The ONE choice of path; every step that differs tests this. A tag push is `release`; a dispatch is
       # `rehearsal` unless msi_path is release-shape.
@@ -296,7 +299,9 @@ jobs:
             $pair = @($f[$i], $f[$i + 1])
             vpk pack --packId $env:PACK_ID --packTitle DistrictSync --packVersion $pair[0] --packDir dist/DistrictSync `
               --mainExe DistrictSync.exe --runtime win-x64 --outputDir $pair[1] --msi --instLocation PerMachine `
-              --shortcuts StartMenuRoot --azureTrustedSignFile signing-metadata.json
+              --shortcuts StartMenuRoot --azureTrustedSignFile signing-metadata.json `
+              --packAuthors $env:PUBLISHER --icon assets/districtsync.ico `
+              --msiTopBanner deploy/msi/top-banner.bmp --msiDialogBackground deploy/msi/dialog.bmp
             if ($LASTEXITCODE -ne 0) { Write-Error "vpk pack $($pair[0]) failed"; exit 1 }
             Copy-Item "$($pair[1])\$($env:PACK_ID)-win.msi" "$($pair[1]).msi"
             $files += "$($pair[1]).msi"
@@ -373,7 +378,10 @@ jobs:
             }
           }
           $arp = Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall | ForEach-Object { Get-ItemProperty $_.PsPath } | Where-Object { $_.DisplayName -eq 'DistrictSync' }
-          $arp | Format-List PSChildName, DisplayVersion, InstallLocation, SystemComponent
+          $arp | Format-List PSChildName, DisplayVersion, Publisher, DisplayIcon, InstallLocation, SystemComponent
+          if (@($arp).Count -eq 0) { Write-Error "no Apps & features entry named DistrictSync"; exit 1 }
+          $unbranded = @($arp | Where-Object { $_.Publisher -ne $env:PUBLISHER })
+          if ($unbranded.Count -gt 0) { Write-Error "Apps & features Publisher is '$($unbranded[0].Publisher)', not '$env:PUBLISHER'"; exit 1 }
 
       - name: Verify the installed files are signed (exe, Flet client, Update.exe)
         shell: pwsh
