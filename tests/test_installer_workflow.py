@@ -754,3 +754,33 @@ def _one_file_matrix(*, linux_only: bool, windows_onefile: bool) -> list[str]:
     assert expr.startswith("${{ fromJSON(") and expr.endswith(") }}")
     ctx = {"inputs.linux_only": linux_only, "inputs.windows_onefile": windows_onefile}
     return json.loads(_evaluate(expr[len("${{ fromJSON(") : -len(") }}")], ctx))
+
+
+class TestTheMsiBranding:
+    """DSYNC-125: the MSI names its publisher, carries the app icon and the myBlueprint wizard art, and the install
+    checks prove the Publisher reached Apps & features (the flags alone would pass with a vpk that ignored them)."""
+
+    def test_the_pack_passes_the_publisher_icon_and_both_bitmaps(self):
+        pack = re.sub(r"\s+", " ", _step("installer-msi", "Pack the MSIs")["run"].replace("`", " "))
+        for flag in (
+            "--packAuthors $env:PUBLISHER",
+            "--icon assets/districtsync.ico",
+            "--msiTopBanner deploy/msi/top-banner.bmp",
+            "--msiDialogBackground deploy/msi/dialog.bmp",
+        ):
+            assert flag in pack, flag
+
+    def test_the_publisher_is_the_company_name(self):
+        assert JOBS["installer-msi"]["env"]["PUBLISHER"] == "myBlueprint Corp."
+
+    def test_every_branding_file_the_pack_names_exists(self):
+        pack = _step("installer-msi", "Pack the MSIs")["run"]
+        named = re.findall(r"--(?:icon|msiTopBanner|msiDialogBackground) (\S+)", pack)
+        assert len(named) == 3
+        for rel in named:
+            assert (_ROOT / rel).is_file(), rel
+
+    def test_the_install_checks_fail_on_a_wrong_or_missing_publisher(self):
+        text = _steps_text("installer-msi")
+        assert "$_.Publisher -ne $env:PUBLISHER" in text
+        assert "no Apps & features entry named DistrictSync" in text

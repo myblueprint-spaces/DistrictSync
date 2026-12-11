@@ -37,3 +37,6 @@ flet-cli==0.85.3
 pyinstaller>=6.10,<7
 pefile>=2024.8.26
 psutil>=5.9
+
+# MSI wizard art (DSYNC-125): scripts/make_msi_art.py draws deploy/msi/*.bmp and tests/test_msi_art.py reads them.
+pillow>=12.0
