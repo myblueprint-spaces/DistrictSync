@@ -231,10 +231,10 @@ class TestWorkflowShape:
         assert "flet_pack_args.py windows --installed" in job
 
     def test_in_release_workflow_only_the_installer_build_job_writes_the_flavour(self):
-        """The signing jobs and the one-file/Mac/Linux build never stamp it (DSYNC-67: the rehearsal's build job does)."""
+        """The signing job and the Mac/Linux build never stamp it (DSYNC-67: the build job does)."""
         text = self._text("release.yml")
         head, rest = text.split("  installer-build:", 1)
-        job, tail = rest.split("  installer-windows:", 1)
+        job, tail = rest.split("  installer-msi:", 1)
         assert "_build_flavor" not in head and "_build_flavor" not in tail
         assert "_build_flavor" in job  # positive twin
 

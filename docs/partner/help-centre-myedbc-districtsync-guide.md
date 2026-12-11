@@ -38,13 +38,13 @@ This guide covers installing DistrictSync, running its setup, the MyEd BC files 
 ## Installing DistrictSync
 
 1. Download the file for your platform from the [Releases page](https://github.com/myblueprint-spaces/DistrictSync/releases/latest):
-   - **Windows:** `DistrictSync-windows.exe`
+   - **Windows:** `DistrictSync.msi` — the machine-wide installer. Run it as an administrator, then follow the [IT deployment guide](https://github.com/myblueprint-spaces/DistrictSync/blob/main/docs/partner/it-deployment.md). (The single-file `DistrictSync-windows.exe` is no longer published from v3.32.0; a copy you already have keeps working.)
    - **macOS:** `DistrictSync-macos.dmg` — open it and drag **DistrictSync** into **Applications**. The first time you open it, allow it under **System Settings › Privacy & Security**.
    - **Linux:** `DistrictSync-linux` — run `chmod +x` on it before the first run.
    - A command-line-only macOS build (`DistrictSync-macos`) is also published for Macs with no desktop.
-2. Put the file anywhere convenient — a folder like `C:\DistrictSync\`, `/opt/districtsync/`, even a USB stick. Your settings, logs and run history are saved to your user profile, not next to the program file, so where you keep the program doesn't matter.
+2. On Linux or macOS, put the file anywhere convenient — a folder like `/opt/districtsync/` or your home folder. Your settings, logs and run history are saved to your user profile, not next to the program file, so where you keep the program doesn't matter.
 
-**The Windows download is code-signed.** Windows should name **myBlueprint Corp.** as the publisher rather than warning about an unknown one. You can confirm this yourself before running it: right-click the `.exe`, choose **Properties**, and open the **Digital Signatures** tab.
+**The Windows download is code-signed.** Windows should name **myBlueprint Corp.** as the publisher rather than warning about an unknown one. You can confirm this yourself before running it: right-click `DistrictSync.msi`, choose **Properties**, and open the **Digital Signatures** tab.
 
 You may still see a blue **"Windows protected your PC"** screen for a while after a new version comes out. SmartScreen builds trust from how widely a specific file has been downloaded, which takes time even for a signed app — it doesn't mean anything is wrong. Click **More info**, check that the publisher reads **myBlueprint Corp.**, then click **Run anyway**. If the publisher shows as *unknown*, stop and contact us — a signed release should never show that. The first launch can take up to about 30 seconds while Windows unpacks the program; wait rather than double-clicking again.
 

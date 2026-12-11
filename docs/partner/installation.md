@@ -2,10 +2,11 @@
 
 This guide walks you through installing and configuring DistrictSync on your school district's server. The entire process takes approximately 15–20 minutes.
 
-> **New district on Windows?** From the release that first ships it, use the machine-wide installer,
-> `DistrictSync.msi`, and follow the [IT deployment guide](it-deployment.md) instead of Step 1 below. It installs DistrictSync for every account on the
-> server, so a service account or a managed service account can run the nightly sync. Districts already using
-> `DistrictSync-windows.exe` can keep using it and this guide.
+> **Installing on Windows?** Use the machine-wide installer, `DistrictSync.msi`, and follow the
+> [IT deployment guide](it-deployment.md) instead of Step 1 below. It installs DistrictSync for every account on the
+> server, so a service account or a managed service account can run the nightly sync. From v3.32.0 the single-file
+> `DistrictSync-windows.exe` is no longer published; districts already running it can keep using it and this guide,
+> where `DistrictSync-windows.exe` means the copy they already have.
 
 ---
 
@@ -25,7 +26,7 @@ Before you begin, ensure you have:
 
 1. Visit the [Releases page](https://github.com/myblueprint-spaces/DistrictSync/releases/latest)
 2. Download the file for your platform:
-   - **Windows:** `DistrictSync-windows.exe`
+   - **Windows:** `DistrictSync.msi` — follow the [IT deployment guide](it-deployment.md) instead of the rest of this step
    - **Linux:** `DistrictSync-linux`
 
 3. Put the file somewhere sensible. **The .exe can live anywhere** —

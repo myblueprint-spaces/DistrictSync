@@ -161,9 +161,8 @@ Yes, by creating separate scheduled tasks with different `--sis`, `--input`, and
 
 **Q: How do I update to a newer version?**
 
-1. Download the new `.exe` from the [Releases page](https://github.com/myblueprint-spaces/DistrictSync/releases/latest)
-2. Replace the existing `.exe` in `C:\DistrictSync\`
-3. The scheduled task continues to work automatically — no reconfiguration needed
+- **Installed with `DistrictSync.msi`:** run the newer release's `DistrictSync.msi` from the [Releases page](https://github.com/myblueprint-spaces/DistrictSync/releases/latest). It upgrades in place and keeps your settings and the nightly sync. See the [IT deployment guide](it-deployment.md).
+- **Running the single-file `DistrictSync-windows.exe`:** it is no longer published (from v3.32.0), and the copy you have keeps working. To get a newer version, install `DistrictSync.msi` and move your nightly sync to it: see [Moving an existing copy](it-deployment.md#moving-an-existing-copy).
 
 **Q: Is there a desktop UI?**
 

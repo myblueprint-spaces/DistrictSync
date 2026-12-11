@@ -61,10 +61,11 @@ def test_every_flag_the_guide_shows_is_one_the_app_accepts():
 
 
 def test_the_guide_states_what_is_not_live_yet():
-    """The installer is not attached to a release yet, the update service is not live and U2's apply is not built: the
-    guide says each, and never describes automatic installing in the present tense."""
+    """The installer is on every release since v3.31.0 (and the only Windows download since v3.32.0), the update service
+    is not live and U2's apply is not built: the guide says each, and never describes automatic installing in the present
+    tense."""
     text = _text()
-    assert "for the release that first ships it" in text
+    assert "release since v3.31.0" in text and "From v3.32.0 the MSI is the only" in text
     assert "update checks are not live yet" in text
     assert "until then **On** behaves like **Notify**" in text
     assert "As designed, before installing anything DistrictSync will check" in text

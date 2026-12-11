@@ -2,16 +2,18 @@
 
 Converts **MyEducation BC General Data Extracts (GDEs)** into **SpacesEDU Advanced CSV** format for school districts in British Columbia.
 
-Distributed as single-file executables for district servers. Runs daily via Windows Task Scheduler or cron, uploads output CSVs to SpacesEDU via SFTP automatically.
+Distributed as a signed machine-wide Windows installer (`DistrictSync.msi`) and single-file Linux and macOS executables for district servers. Runs daily via Windows Task Scheduler or cron, uploads output CSVs to SpacesEDU via SFTP automatically.
 
 ## Download
 
 | Platform | File | Notes |
 |----------|------|-------|
-| **Windows** | [DistrictSync-windows.exe](https://github.com/myblueprint-spaces/DistrictSync/releases/latest/download/DistrictSync-windows.exe) | Double-click to open the app (a fresh install starts the Setup wizard), or use in Task Scheduler |
+| **Windows** | [DistrictSync.msi](https://github.com/myblueprint-spaces/DistrictSync/releases/latest/download/DistrictSync.msi) | Machine-wide installer (administrator rights needed); follow the [IT deployment guide](docs/partner/it-deployment.md). Group Policy templates: [DistrictSync-GroupPolicy.zip](https://github.com/myblueprint-spaces/DistrictSync/releases/latest/download/DistrictSync-GroupPolicy.zip) |
 | **Linux** | [DistrictSync-linux](https://github.com/myblueprint-spaces/DistrictSync/releases/latest/download/DistrictSync-linux) | `chmod +x` before first run |
 | **macOS** | [DistrictSync-macos.dmg](https://github.com/myblueprint-spaces/DistrictSync/releases/latest/download/DistrictSync-macos.dmg) | Open the .dmg, drag DistrictSync to Applications, then allow it in System Settings > Privacy & Security |
 | **macOS** (headless/CLI) | [DistrictSync-macos](https://github.com/myblueprint-spaces/DistrictSync/releases/latest/download/DistrictSync-macos) | Command-line only — `chmod +x` before first run |
+
+From v3.32.0 the single-file `DistrictSync-windows.exe` and the per-user `DistrictSync-Setup.exe` are no longer published. A copy you already run keeps working; to move, see [Moving an existing copy](docs/partner/it-deployment.md#moving-an-existing-copy).
 
 For setup basics, see the **[SpacesEDU Help Centre article](https://help.spacesedu.com/en-ca/article/mx56qo)**. The `docs/` directory has the complete documentation — installation, headless/Docker SFTP, how it works, FAQ, troubleshooting, and developer guides.
 
@@ -116,7 +118,7 @@ python -m src.main
 
 Debug logs written to `etl_tool.log`. Each run also emits a structured `__DISTRICTSYNC_RUN__` JSON entry for support diagnostics — the Run History screen reads the durable run store, not this log.
 
-**Console output (Windows):** the released `.exe` is a windowed app, so double-clicking it never flashes a black console. When you run it from Command Prompt or PowerShell **with** command-line arguments it attaches to that terminal and prints there (WARNING+ log lines, plus `--dry-run` / `--quality` / `--diff` output). Because it is windowed, your shell does **not** wait for it — the prompt returns immediately and output arrives after it; use `start /wait DistrictSync-windows.exe …` if you want the prompt to wait. Where there is no terminal to attach to — a scheduled task, a service, or a double-click — **nothing is printed**, and `etl_tool.log` plus the process exit code are the only signals. On Linux and macOS output goes to the terminal as usual.
+**Console output (Windows):** `DistrictSync.exe` is a windowed app, so double-clicking it never flashes a black console. When you run it from Command Prompt or PowerShell **with** command-line arguments it attaches to that terminal and prints there (WARNING+ log lines, plus `--dry-run` / `--quality` / `--diff` output). Because it is windowed, your shell does **not** wait for it — the prompt returns immediately and output arrives after it; use `start /wait DistrictSync.exe …` if you want the prompt to wait. Where there is no terminal to attach to — a scheduled task, a service, or a double-click — **nothing is printed**, and `etl_tool.log` plus the process exit code are the only signals. On Linux and macOS output goes to the terminal as usual.
 
 ## Support
 

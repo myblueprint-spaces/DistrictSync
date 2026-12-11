@@ -41,7 +41,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # A pull request packs + smokes Linux only (DSYNC-56, owner decision 2026-11-04);
-# workflow_dispatch still runs all three OSes, as does every release (release.yml).
+# workflow_dispatch still runs all three OSes; a release (release.yml) runs Linux and macOS,
+# since the Windows one-file exe is retired from releases (v3.32.0, DSYNC-105).
 jobs:
   pack:
     uses: ./.github/workflows/flet-pack.yml

@@ -103,7 +103,8 @@ class TestTheCopy:
     def test_it_names_the_cause_and_the_fix_and_no_account(self):
         copy = setup_errors.INSTALL_NOT_SHAREABLE_COPY
         assert "installed for your Windows account only" in copy
-        assert "DistrictSync-windows.exe" in copy
+        assert "DistrictSync.msi" in copy  # the only Windows download since v3.32.0 (DSYNC-104/105)
+        assert "DistrictSync-windows.exe" not in copy and "single-file" not in copy
         assert "svc_" not in copy
         assert "password" not in copy  # no password can fix it, so the copy never asks for one
 
