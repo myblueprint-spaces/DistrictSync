@@ -1,0 +1,7 @@
+﻿Class ID,User ID,Role,School ID
+100_A1_2025,S001,student,100
+100_A1_2025,T001,teacher,100
+MT002_2025,S002,student,200
+MT003_2025,S003,student,200
+MT002_2025,T003,teacher,200
+MT003_2025,T004,teacher,200

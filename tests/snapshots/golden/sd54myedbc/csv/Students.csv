@@ -1,0 +1,4 @@
+﻿User ID,Student Number,First Name,Last Name,Date of Birth,Grade,EnrollStatus,SchoolCode,Homeroom,PreRegSchoolCode,Preferred First Name,Preferred Last Name,Community Hours,Literacy Test Completed,Email Address
+S001,S001,Alice,Smith,2010-01-15,03,Active,100,A1,,Ali,,,,smith.ali@sd54.bc.ca
+S002,S002,Bob,Jones,2009-06-20,10,Active,200,C3,,Rob,,,,jones.rob@sd54.bc.ca
+S003,S003,Charlie,Brown,2011-03-10,12,Active,200,C4,,Chuck,,,,brown.chuck@sd54.bc.ca

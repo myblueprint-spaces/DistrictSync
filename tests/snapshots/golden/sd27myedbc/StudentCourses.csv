@@ -1,0 +1,4 @@
+﻿Student ID,Course Code,IntegrationId,Course Name,Completion Date,Final Mark,Credits Earned,Alternate Course Code,Potential Credits Earned,Term Grade
+S002,MAT10,,Math 10,2025-01-30,75,4,,4,
+S003,ENG12,,English 12,,,,,4,
+S003,ENG12,,English 12,2025-01-30,45,,,4,

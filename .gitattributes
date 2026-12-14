@@ -8,6 +8,8 @@
 *.toml text eol=lf
 *.cfg text eol=lf
 *.conf text eol=lf
+# Golden output snapshots are compared byte-for-byte (tests/test_golden_snapshots.py): keep them LF.
+tests/snapshots/golden/** text eol=lf
 
 # Binary files
 *.pdf binary

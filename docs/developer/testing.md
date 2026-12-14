@@ -47,6 +47,7 @@ python -m pytest tests/ -k "test_active_only_filter" -v
 | `test_cli.py` | CLI flags — `--dry-run`, `--diff`, `--quality`, transactional write |
 | `test_benchmarks.py` | Performance benchmarks — excluded from CI, run manually |
 | `test_schema_drift_matrix.py` | The schema-drift matrix — every bundled config × source file × dropped column through the whole pipeline; deselected by default, run by CI's own `drift-matrix` job (see below) |
+| `test_golden_snapshots.py` | Golden output snapshots — every bundled config's emitted CSVs byte-compared with `tests/snapshots/golden/<config>/` (see below) |
 
 ---
 
@@ -159,6 +160,25 @@ python -m pytest tests/test_schema_drift_matrix.py -m drift_matrix -q -rx
 ```
 
 A combination that contradicts the policy and awaits a decision is listed in the module's `KNOWN_FINDINGS` with its reason and where it is tracked, as a strict `xfail` that turns red the day it stops reproducing. The registry is empty today: the two findings the matrix first registered were owner-ruled on 2026-09-26 and fixed in the code.
+
+
+## Golden output snapshots
+
+`tests/test_golden_snapshots.py` (DSYNC-131) pins the output VALUES of every bundled config; `tests/test_contract.py` pins only their shape. Each config runs against the synthetic input its contract fixture builds (`test_contract._DISTRICT_SETUP`, reused, never copied; no real district data) with the clock frozen at the `src.etl.transformers.base.datetime` seam, and every entity CSV it writes is compared with `tests/snapshots/golden/<config>/` (same layout as the output dir: `csv/` for the rostering CSVs, standalone feeds at the top). The comparison is byte-for-byte with one normalization, CRLF folded to LF, because `DataLoader` writes `os.linesep` and CI runs Linux and Windows. The dated Advanced CSV zip is not compared. A parity test requires a golden dir for every bundled config and no orphan dirs; a new district's contract fixture needs one regen to join. The whole module runs in about 5 seconds.
+
+When a change is meant to move output:
+
+1. Make the change. `test_output_matches_golden[<config>]` fails, naming each file and its first differing line.
+2. Regenerate the goldens for the configs you meant to change (omit `--config` for all of them; `make regen-golden` does all):
+
+   ```bash
+   python scripts/regen_golden.py --config sd60myedbc
+   ```
+
+   The script reruns the test with `DISTRICTSYNC_REGEN_GOLDEN=1` inside pytest, so the conftest isolation applies, and refuses under `CI`.
+3. Read `git diff -- tests/snapshots/golden` and commit it with the change. The PR shows exactly which districts' rows moved; a config you did not mean to touch showing up there is the bug this gate exists to catch.
+
+The frozen SD74 regression (`tests/test_regression_sd74.py`) is separate: it runs a frozen config copy whose dates are pinned deliberately, so never regenerate or "sync" it from here.
 
 ---
 

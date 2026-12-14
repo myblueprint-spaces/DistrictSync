@@ -1,4 +1,4 @@
-.PHONY: install test test-cov lint fmt typecheck build-win clean validate-config
+.PHONY: install test test-cov lint fmt typecheck build-win clean validate-config regen-golden
 
 install:
 	pip install -r requirements.txt -r requirements-dev.txt
@@ -8,6 +8,11 @@ test:
 
 test-cov:
 	python -m pytest tests/ --cov=src --cov-report=term-missing --cov-fail-under=80
+
+# Rewrite every config's golden output snapshot (tests/snapshots/golden/) after an INTENDED
+# output change, then review the diff. One config: python scripts/regen_golden.py --config X
+regen-golden:
+	python scripts/regen_golden.py
 
 lint:
 	ruff check src/ tests/
