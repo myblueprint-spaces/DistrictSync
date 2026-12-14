@@ -1,0 +1,1 @@
+Open DistrictSync from the Start menu to set up your district and nightly sync.

@@ -236,6 +236,7 @@ jobs:
       PACK_ID: myBlueprint.DistrictSync
       # DSYNC-125: the MSI's branding - Apps & features' Publisher (vpk --packAuthors), the app icon, and the wizard
       # art scripts/make_msi_art.py draws from tokens.py. The install checks assert the Publisher landed.
+      # DSYNC-128: the finish page says what to do next (vpk --instConclusion, plain text in deploy/msi/).
       PUBLISHER: myBlueprint Corp.
       INSTALL_ROOT: C:\Program Files\myBlueprint.DistrictSync
       # The ONE choice of path; every step that differs tests this. A tag push is `release`; a dispatch is
@@ -315,7 +316,8 @@ jobs:
               --mainExe DistrictSync.exe --runtime win-x64 --outputDir $pair[1] --msi --instLocation PerMachine `
               --shortcuts StartMenuRoot --azureTrustedSignFile signing-metadata.json `
               --packAuthors $env:PUBLISHER --icon assets/districtsync.ico `
-              --msiTopBanner deploy/msi/top-banner.bmp --msiDialogBackground deploy/msi/dialog.bmp
+              --msiTopBanner deploy/msi/top-banner.bmp --msiDialogBackground deploy/msi/dialog.bmp `
+              --instConclusion deploy/msi/conclusion.txt
             if ($LASTEXITCODE -ne 0) { Write-Error "vpk pack $($pair[0]) failed"; exit 1 }
             Copy-Item "$($pair[1])\$($env:PACK_ID)-win.msi" "$($pair[1]).msi"
             $files += "$($pair[1]).msi"

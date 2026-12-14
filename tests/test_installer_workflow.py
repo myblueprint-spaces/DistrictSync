@@ -777,6 +777,7 @@ class TestTheMsiBranding:
             "--icon assets/districtsync.ico",
             "--msiTopBanner deploy/msi/top-banner.bmp",
             "--msiDialogBackground deploy/msi/dialog.bmp",
+            "--instConclusion deploy/msi/conclusion.txt",
         ):
             assert flag in pack, flag
 
@@ -785,10 +786,15 @@ class TestTheMsiBranding:
 
     def test_every_branding_file_the_pack_names_exists(self):
         pack = _step("installer-msi", "Pack the MSIs")["run"]
-        named = re.findall(r"--(?:icon|msiTopBanner|msiDialogBackground) (\S+)", pack)
-        assert len(named) == 3
+        named = re.findall(r"--(?:icon|msiTopBanner|msiDialogBackground|instConclusion) (\S+)", pack)
+        assert len(named) == 4
         for rel in named:
             assert (_ROOT / rel).is_file(), rel
+
+    def test_the_finish_page_tells_the_administrator_what_to_do_next(self):
+        """DSYNC-128: vpk reads --instConclusion as plain UTF-8 (only a .md is rendered), so the file is the words."""
+        text = (_ROOT / "deploy/msi/conclusion.txt").read_text(encoding="utf-8").strip()
+        assert text == "Open DistrictSync from the Start menu to set up your district and nightly sync."
 
     def test_the_install_checks_fail_on_a_wrong_or_missing_publisher(self):
         text = _steps_text("installer-msi")
