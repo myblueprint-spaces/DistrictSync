@@ -9,6 +9,12 @@ Per-release download links and auto-generated commit notes live on the
 
 ## [Unreleased]
 
+### Fixed
+
+- **The first-run setup window shows the myBlueprint icon.** On a new machine-wide install, the "Set up DistrictSync
+  on this computer" window showed a generic icon on its title bar and taskbar button. It now shows the same icon
+  as the main window, and so do the access and error windows (DSYNC-129).
+
 ## [3.32.0] - 2026-12-14
 
 ### Added
