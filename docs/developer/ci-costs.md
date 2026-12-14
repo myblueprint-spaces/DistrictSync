@@ -23,7 +23,7 @@ Each job is billed in whole minutes, rounded up, so a 20-second job costs a full
 
 | Event | `ci.yml` | `flet-verify.yml` | `release.yml` |
 |---|---|---|---|
-| Pull request | `test` = fast gate: no-email, ruff, mypy, bandit, config validation, `python scripts/dev.py select gate` (contract, config, golden snapshots). Drift matrix (ubuntu) only if its paths changed. | Linux pack only if its paths changed | — |
+| Pull request | `test` = fast gate: no-email, ruff, mypy, bandit, config validation, `python scripts/dev.py select pr` (contract, config and golden-snapshot tests, plus the tests mapped from the changed files; the whole suite when a change can reach any test). Drift matrix (ubuntu) only if its paths changed. | Linux pack only if its paths changed | — |
 | Push to `main` | Full suite + 80% coverage (`-n auto`), `dependency-audit`; `test-windows` and drift (ubuntu) only if their paths changed | — | — |
 | `v*` tag | Everything: full suite, `test-windows`, drift on ubuntu + windows | — | `ci-green` waits for the tag's own CI run; Linux + macOS packs; MSI |
 | Dispatch | Everything | Windows + Linux (no macOS) | Rehearsal: MSI + Linux pack, no macOS; release-shape: + macOS |

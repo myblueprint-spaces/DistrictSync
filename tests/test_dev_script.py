@@ -152,3 +152,14 @@ def test_a_src_file_nothing_names_is_flagged_broad_never_a_silent_green(fake_tes
 def test_a_doc_nothing_names_is_not_broad(fake_tests: Path) -> None:
     tests, broad = dev.select_for_changes(["docs/nobody.md"], fake_tests)
     assert (tests, broad) == ([], False)
+
+
+def test_select_pr_is_the_gate_plus_the_mapped_tests_or_the_whole_suite(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(dev, "changed_files", lambda: ["docs/developer/release.md"])
+    assert dev.main(["select", "pr"]) == 0
+    out = capsys.readouterr().out.split()
+    assert "tests/test_contract.py" in out  # the gate always runs on a PR
+    assert "tests/test_installer_workflow.py" in out or "tests/test_release_version.py" in out  # mapped
+    monkeypatch.setattr(dev, "changed_files", lambda: ["pyproject.toml"])
+    assert dev.main(["select", "pr"]) == 0
+    assert capsys.readouterr().out.split() == ["tests/"]

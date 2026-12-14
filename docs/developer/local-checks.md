@@ -36,7 +36,7 @@ It installs the development tools (`requirements-dev.txt`) and runs `git config 
 | pre-commit hook | `scripts/check_no_emails.py`; `ruff check` and `ruff format --check` on staged `.py` files | every `git commit` |
 | `make check` | `ruff check` and `ruff format --check` on `src/ tests/ scripts/`; pytest on the tests mapped from changed files | while you work |
 | `make check-full` / pre-push hook | no-email, ruff, `mypy src/ --exclude src/ui_flet`, `bandit -r src/ -q -c pyproject.toml`, `pytest tests/ --cov=src --cov-fail-under=80` | before every push |
-| PR on GitHub | the fast gate: no-email, ruff, mypy, bandit, config validation, `python scripts/dev.py select gate` | every PR push |
+| PR on GitHub | the fast gate: no-email, ruff, mypy, bandit, config validation, `python scripts/dev.py select pr` (the gate plus the tests your changes map to) | every PR push |
 | `main` on GitHub | the full suite with coverage | after every merge |
 
 How `make check` picks tests: a changed `tests/test_*.py` runs itself; a changed `.py` module under `src/` or `tests/` runs every test file that imports it; any changed file also runs the test files that name it by path or file name. A change under `src/`, `config/` or `tests/` also runs the gate (contract, config and golden-snapshot tests). When a change can reach tests `check` cannot pick (`tests/conftest.py`, `tests/_pins.py`, `pyproject.toml`, a requirements file, or a `src/`/`tests/` file no test names), it prints a NOTE: run `check-full` before you push.

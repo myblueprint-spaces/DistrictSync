@@ -5,9 +5,10 @@ name: CI
 # and every check LOCALLY (`make check-full`, the pre-push hook: docs/developer/local-checks.md);
 # CI runs only what is necessary. docs/developer/ci-costs.md has the numbers.
 #
-#   pull request   -> `test` is the fast gate: no-email, ruff, mypy, bandit, config validation and
-#                     the cross-district tests (`python scripts/dev.py select gate`: contract, config,
-#                     golden snapshots). drift-matrix (ubuntu) only when its paths change.
+#   pull request   -> `test` is the fast gate: no-email, ruff, mypy, bandit, config validation, the
+#                     cross-district tests (contract, config, golden snapshots) and the tests mapped
+#                     from the changed files (`python scripts/dev.py select pr`). drift-matrix
+#                     (ubuntu) only when its paths change.
 #   push to main   -> `test` runs the FULL suite with the 80% coverage gate (the post-merge backstop);
 #                     test-windows and drift-matrix only when their paths change.
 #   v* tag         -> everything: full suite, test-windows, drift-matrix on both OSes. release.yml's
@@ -139,13 +140,20 @@ jobs:
       - name: Security scan with bandit
         run: bandit -r src/ -q -c pyproject.toml
 
-      # The PR gate: the cross-district tests only. The list is scripts/dev.py's `select gate`
-      # (the same list `make check` adds for product changes), so the two cannot drift. The
-      # full suite with coverage ran on the developer's machine (the land gate quotes it).
+      # The PR gate: the cross-district tests (`select gate`) plus the tests mapped from the files
+      # this PR changes, by the same selector `make check` uses; a change that can reach any test
+      # (conftest, pins, dependencies, a file no test names) runs the whole suite. No coverage
+      # gate here: the full suite with coverage ran on the developer's machine (the land gate
+      # quotes it) and runs again on main.
       - name: Run the pull-request test gate
         if: github.event_name == 'pull_request'
         shell: bash
-        run: python -m pytest -q -n auto $(python scripts/dev.py select gate)
+        env:
+          DISTRICTSYNC_REQUIRE_UPDATER: ""
+        run: |
+          tests=$(python scripts/dev.py select pr)
+          echo "$tests"
+          python -m pytest -q -n auto $tests
 
       # The post-merge backstop and the release proof: the WHOLE suite, the 80% coverage gate.
       # `-n auto` spreads it over the runner's cores (pytest-xdist).

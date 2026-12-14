@@ -114,7 +114,7 @@ def test_ci_runs_on_pull_requests_main_tags_and_dispatch() -> None:
 def test_a_pull_request_runs_the_gate_list_not_the_full_suite() -> None:
     gate = _ci_step("test", "Run the pull-request test gate")
     assert gate["if"] == "github.event_name == 'pull_request'"
-    assert "python scripts/dev.py select gate" in gate["run"]
+    assert "python scripts/dev.py select pr" in gate["run"]
     full = _ci_step("test", "Run tests with coverage")
     assert full["if"] == "github.event_name != 'pull_request'"
     assert "pytest tests/" in full["run"] and "--cov-fail-under=80" in full["run"]
