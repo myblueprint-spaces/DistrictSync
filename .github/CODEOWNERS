@@ -1,0 +1,5 @@
+# Code owners (DSYNC-136). Every path needs a review from one of these before it merges,
+# because the `main` ruleset requires code-owner review. Two people, so review never rests
+# on one. The same two are the required reviewers on the `release` and `publish-feed`
+# environments (repository settings, not this file).
+* @sh4npeiris @alasdairmcmillan
