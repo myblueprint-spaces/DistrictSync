@@ -32,7 +32,7 @@ make check-full    # everything: no-email, ruff, mypy, bandit, full pytest + 80%
 python -m pytest tests/ --cov=src --cov-report=term-missing --cov-fail-under=80  # the full suite by hand
 ```
 
-Local-first (DSYNC-132/133): the full suite runs on the developer's machine (`make check-full`, the pre-push hook; emergency skip `DISTRICTSYNC_SKIP_PREPUSH=1`). CI runs a fast gate on a pull request (no-email, ruff, mypy, bandit, config validation, `python scripts/dev.py select gate`) and the full suite with the coverage gate on `main` and on `v*` tags. Guide: `docs/developer/local-checks.md`; costs and what runs where: `docs/developer/ci-costs.md`.
+Local-first (DSYNC-132/133): the full suite runs on the developer's machine (`make check-full`, the pre-push hook; emergency skip `DISTRICTSYNC_SKIP_PREPUSH=1`). CI runs a fast gate on a pull request (no-email, ruff, mypy, bandit, config validation, `python scripts/dev.py select pr`: the cross-district tests plus the tests mapped from the changed files) and the full suite with the coverage gate on `main` and on `v*` tags. Guide: `docs/developer/local-checks.md`; costs and what runs where: `docs/developer/ci-costs.md`.
 
 Coverage gate 80% (`--cov-fail-under=80`). Coverage omits `src/utils/logger.py` and the `src/ui_flet` view glue (`shell`/`nav_rail`/`launcher`/`components`/`picker_field` + `screens/*`; configured in `pyproject.toml`). Benchmarks and the schema-drift matrix deselected by default (`-m 'not benchmark and not drift_matrix'` in addopts); the matrix (plan 0053 S13b) runs in CI's own `drift-matrix` job (on tags, dispatch, or when its paths change: `scripts/ci_changes.py`) — locally `python -m pytest tests/test_schema_drift_matrix.py -m drift_matrix`.
 
