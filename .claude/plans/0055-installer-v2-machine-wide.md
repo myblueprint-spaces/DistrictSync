@@ -189,6 +189,8 @@ Scripted districts get the same steps as documented commands: `msiexec /i Distri
 
 ### 8. One-file end of life (G4)
 
+> **Done in v3.32.0 (DSYNC-105, DSYNC-104):** the release no longer attaches `DistrictSync-windows.exe` or the per-user Setup. The paragraph below is the plan as written.
+
 The one-file exe keeps shipping. From the first MSI release it shows one Home band and one `--diagnose` line: "A machine-wide installer is available; this download will be retired." The migration ledger (district codes only, no names: setup kind and the date `--diagnose` confirmed migration) lives on the R3 Jira ticket, not in the repo (review: a tracking list, not a doc). Retirement is slice R3: when the owner confirms the ledger is complete, the release stops attaching the asset, and the partner docs' `releases/latest/download/DistrictSync-windows.exe` links have already moved.
 
 ## Test matrix (every row on a real machine; L = the local VMware lab, P = owner's PC, R = GitHub Windows runner; no Azure)

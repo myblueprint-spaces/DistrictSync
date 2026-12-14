@@ -54,6 +54,8 @@ Plan 0041 approved an Inno Setup, per-machine installer for (2) and (3) and expl
 
 ### 1. What is added, what is unchanged
 
+> **Superseded for Windows downloads (v3.32.0, DSYNC-104/105, plan 0055):** the one-file `DistrictSync-windows.exe` and the per-user `DistrictSync-Setup.exe` are retired; Windows ships only `DistrictSync.msi` (+ `DistrictSync-GroupPolicy.zip`). The table below is the plan as written on 2026-11-13.
+
 | Thing | Today [V] | After this plan |
 |---|---|---|
 | `DistrictSync-windows.exe` (signed one-file) | published | **unchanged**, same job, same name, same permalink |
