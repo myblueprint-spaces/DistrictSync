@@ -145,6 +145,7 @@ def show_machine_setup_window() -> bool:  # pragma: no cover - ft.run glue
             page.title = WINDOW_TITLE
             page.window.width = _WINDOW_WIDTH
             page.window.height = _WINDOW_HEIGHT
+            components.brand_window(page)
             page.bgcolor = tokens.color_content_wash
             # DSYNC-114: the shared relaunch closes this window, then starts a correctly quoted fresh copy.
             page.add(build_machine_setup_body(page, request=run, reexec=relaunch.relaunch_seam(page)))
