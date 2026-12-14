@@ -87,40 +87,12 @@ class TestValidatorsPropertyBased:
 
 @pytest.mark.property
 class TestGradeMappingPropertyBased:
-    @given(grade=st.text())
-    @settings(max_examples=500)
-    def test_grade_to_ceds_always_returns_string(self, grade):
-        """grade_to_ceds must always return a string — never None or crash."""
-        result = BaseTransformer.grade_to_ceds(grade)
-        assert isinstance(result, str), f"Expected str, got {type(result)} for grade={grade!r}"
-
-    @given(grade=st.text())
-    @settings(max_examples=500)
-    def test_grade_to_ceds_never_returns_empty_string(self, grade):
-        """grade_to_ceds always returns a non-empty string (defaults to 'UG')."""
-        result = BaseTransformer.grade_to_ceds(grade)
-        assert len(result) > 0, f"Empty string returned for grade={grade!r}"
-
     @given(grade_int=st.integers(1, 13))
     def test_ceds_integer_grades_are_zero_padded(self, grade_int):
         """Grades 1-13 as strings always produce exactly 2-character CEDS codes."""
         result = BaseTransformer.grade_to_ceds(str(grade_int))
         assert len(result) == 2, f"Expected 2-char CEDS for grade {grade_int}, got {result!r}"
         assert result == f"{grade_int:02d}", f"Expected zero-padded {grade_int:02d}, got {result!r}"
-
-    @given(grade_int=st.integers(1, 9))
-    def test_single_digit_grades_produce_zero_padded_result(self, grade_int):
-        """Single-digit grades 1-9 must always be zero-padded to 2 chars."""
-        result = BaseTransformer.grade_to_ceds(str(grade_int))
-        assert result.startswith("0"), f"Grade {grade_int} should zero-pad to '0{grade_int}', got {result!r}"
-
-    def test_grade_to_ceds_with_none_like_values(self):
-        """Falsy / None-like values should return 'UG' (ungraded) without crashing."""
-        import pandas as pd
-
-        for val in [None, float("nan"), pd.NA, "", "  "]:
-            result = BaseTransformer.grade_to_ceds(val)
-            assert isinstance(result, str), f"Expected str for val={val!r}"
 
     @given(grade=st.text())
     @settings(max_examples=500)

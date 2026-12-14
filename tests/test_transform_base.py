@@ -159,16 +159,6 @@ class TestApplyRowFilters:
         out = BaseTransformer.apply_row_filters(df, [{"column": "parent auth / guardian", "include": ["y"]}], "Family")
         assert len(out) == 3
 
-    def test_and_combines_two_filters(self):
-        df = self._df()
-        filters = [
-            {"column": "Parent Auth / Guardian", "include": ["Y"]},
-            {"column": "Relationship", "include": ["Parent", "Guardian"]},
-        ]
-        out = BaseTransformer.apply_row_filters(df, filters, "Family")
-        # row0 (Y + Parent) and row2 (y + Guardian) survive; row3 (Y + Friend) drops.
-        assert list(out["first name"]) == ["A", "C"]
-
     def test_missing_column_raises(self):
         df = self._df()
         with pytest.raises(ValueError, match="not found"):

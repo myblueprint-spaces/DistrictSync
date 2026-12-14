@@ -25,11 +25,6 @@ class TestGetTransformer:
         transformer = get_transformer("UnregisteredEntity")
         assert isinstance(transformer, DefaultTransformer)
 
-    def test_unknown_entity_does_not_raise(self):
-        # Previously raised ValueError; now returns DefaultTransformer
-        transformer = get_transformer("SomeNewEntity")
-        assert transformer is not None
-
 
 class TestDefaultTransformer:
     @pytest.fixture()

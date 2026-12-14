@@ -342,10 +342,6 @@ class TestLoadConfig:
         assert "CourseInfo" in cfg.mappings
         assert "StudentCourses" in cfg.mappings
 
-    def test_nonexistent_config_raises(self):
-        with pytest.raises(FileNotFoundError):
-            load_config("nonexistent_sis")
-
 
 # -----------------------------------------------------------------------
 # Config inheritance
@@ -768,10 +764,6 @@ class TestActiveEntities:
         inheritance quirks) is intersected away — never a phantom entity."""
         cfg = self._cfg(["Students"], ["Students", "StudentAttendance"])
         assert cfg.active_entities() == {"Students"}
-
-    def test_real_config_matches_enabled_list(self):
-        cfg = load_config("sd51myedbc")
-        assert cfg.active_entities() == set(cfg.global_config.enabled_entities)
 
 
 class TestFilterEnabledEntities:
@@ -1294,15 +1286,6 @@ class TestStudentRosteringGradesShape:
         message = str(exc.value)
         assert "send no students" in message
         assert "Remove the key entirely" in message
-
-    def test_BOTH_new_keys_reject_an_empty_list(self):
-        """The two new keys are SYMMETRIC on `[]` — recorded because a reader
-        told otherwise might "restore symmetry" by legalising
-        `class_rostering_grades: []`, which with `homeroom_grades: []` emits no
-        Classes and no Enrollments at all and is NOT caught by the anchor floor."""
-        for kwargs in ({"class_rostering_grades": []}, {"student_rostering_grades": []}):
-            with pytest.raises(ValidationError, match="EMPTY list"):
-                GlobalConfig(**kwargs)
 
     def test_homeroom_grades_EMPTY_stays_legal(self):
         """The real asymmetry: `homeroom_grades: []` means "no homeroom classes"

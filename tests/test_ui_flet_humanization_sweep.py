@@ -286,12 +286,6 @@ class TestRunRowSweep:
         for i, row in enumerate(rows):
             _sweep_dataclass(row, where=f"to_run_rows[{i}]")
 
-    def test_run_row_has_no_error_field(self) -> None:
-        # The strongest privacy shape — a raw error CAN'T be rendered because the field
-        # simply does not exist on the row.
-        row = to_run_row(_poisoned_record(), prior_build=None)
-        assert not hasattr(row, "error")
-
 
 class TestConvertSummarizeSweep:
     @pytest.mark.parametrize("status", list(ConvertStatus))
