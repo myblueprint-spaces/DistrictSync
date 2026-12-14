@@ -14,9 +14,13 @@ leg runs: the safe direction is to run, never to skip.
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from collections.abc import Iterable, Sequence
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
 
 # A change under any of these prefixes can break a test that only runs on Windows (DPAPI,
 # winreg, Task Scheduler COM, the elevated child, Windows paths), or the CI setup itself.
@@ -29,11 +33,21 @@ WINDOWS_PREFIXES: tuple[str, ...] = (
     "src/config/app_config.py",
     "src/ui_flet/relaunch.py",
     "src/ui_flet/convert_output.py",
+    "src/ui_flet/geometry.py",
+    "src/etl/loader.py",  # os.replace semantics differ on Windows
     "tests/conftest.py",
     "requirements",
     "pyproject.toml",
     ".github/workflows/ci.yml",
     "scripts/ci_changes.py",
+)
+
+# A changed test file that carries a Windows-only test (a skipif on a non-Windows platform)
+# also needs the Windows leg: CI runs that test nowhere else. Read from the file itself, so
+# a new Windows-only test needs no edit here.
+WINDOWS_ONLY_TEST = re.compile(
+    r"skipif\(\s*(?:sys\.platform\s*!=\s*[\"']win32[\"']|not\s+sys\.platform\.startswith\(\s*[\"']win"
+    r"|os\.name\s*!=\s*[\"']nt[\"'])"
 )
 
 # A change under any of these can change what the drift matrix proves: the pipeline, the
@@ -59,9 +73,18 @@ def legs_for(paths: Iterable[str] | None) -> dict[str, bool]:
         return {"windows": True, "drift": True}
     files = [p.replace("\\", "/") for p in paths]
     return {
-        "windows": any(f.startswith(WINDOWS_PREFIXES) for f in files),
+        "windows": any(f.startswith(WINDOWS_PREFIXES) or _has_windows_only_test(f) for f in files),
         "drift": any(f.startswith(DRIFT_PREFIXES) for f in files),
     }
+
+
+def _has_windows_only_test(rel: str) -> bool:
+    if not (rel.startswith("tests/") and rel.endswith(".py")):
+        return False
+    path = ROOT / rel
+    if not path.is_file():
+        return False
+    return WINDOWS_ONLY_TEST.search(path.read_text(encoding="utf-8", errors="replace")) is not None
 
 
 def changed_paths(base: str, head: str) -> list[str] | None:

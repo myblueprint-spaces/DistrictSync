@@ -151,7 +151,11 @@ def test_drift_matrix_follows_its_paths_and_adds_windows_only_on_tags_and_dispat
     job = CI_JOBS["drift-matrix"]
     assert job["if"] == "needs.test.outputs.drift == 'true'"
     os_expr = job["strategy"]["matrix"]["os"]
-    assert "github.event_name == 'pull_request' || github.ref == 'refs/heads/main'" in os_expr
+    # a dispatch from main is NOT a main push: it runs both OSes (review finding)
+    assert (
+        "github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')"
+        in os_expr
+    )
     assert '["ubuntu-latest"]' in os_expr and '["ubuntu-latest","windows-latest"]' in os_expr
 
 
@@ -172,6 +176,8 @@ def test_the_report_only_audit_skips_pull_requests() -> None:
 
 
 def test_macos_never_runs_outside_a_release() -> None:
+    flet_pack = _load(WORKFLOWS / "flet-pack.yml")
+    assert flet_pack[True]["workflow_call"]["inputs"]["macos"]["default"] is False  # a new caller opts in
     verify = _load(WORKFLOWS / "flet-verify.yml")["jobs"]["pack"]["with"]
     assert verify["macos"] is False
     release = _load(WORKFLOWS / "release.yml")["jobs"]["build-flet"]["with"]
@@ -193,6 +199,7 @@ def test_a_tag_release_waits_on_the_tags_own_ci_run() -> None:
     [
         (["docs/developer/release.md"], {"windows": False, "drift": False}),
         (["src/ui_flet/screens/home.py"], {"windows": False, "drift": False}),
+        (["src/etl/loader.py"], {"windows": True, "drift": True}),
         (["src/scheduler/windows.py"], {"windows": True, "drift": False}),
         (["src/etl/pipeline.py"], {"windows": False, "drift": True}),
         (["config/mappings/sd40myedbc_mapping.yaml"], {"windows": False, "drift": True}),
@@ -204,6 +211,19 @@ def test_a_tag_release_waits_on_the_tags_own_ci_run() -> None:
 )
 def test_legs_for(paths: list[str] | None, expected: dict[str, bool]) -> None:
     assert changes.legs_for(paths) == expected
+
+
+@pytest.mark.parametrize(
+    "test_file",
+    ["tests/test_dpapi.py", "tests/test_provisioning.py", "tests/test_paths.py", "tests/test_install_kind.py"],
+)
+def test_a_test_file_with_windows_only_tests_runs_the_windows_leg(test_file: str) -> None:
+    """Review finding: those tests run nowhere else on CI."""
+    assert changes.legs_for([test_file])["windows"] is True
+
+
+def test_a_test_file_without_windows_only_tests_does_not() -> None:
+    assert changes.legs_for(["tests/test_grade_mapping.py"])["windows"] is False
 
 
 @pytest.mark.parametrize("base", ["", "0000000000000000000000000000000000000000", "not-a-commit"])

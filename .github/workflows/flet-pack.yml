@@ -40,9 +40,9 @@ on:
         type: boolean
         default: true
       macos:
-        description: "Include macOS in the one-file matrix (10x minutes): release.yml on a tag or a release-shape dispatch only (DSYNC-133)"
+        description: "Include macOS in the one-file matrix (10x minutes). Off unless asked: release.yml asks on a tag or a release-shape dispatch (DSYNC-133)"
         type: boolean
-        default: true
+        default: false
       windows_onedir:
         description: "Also build + smoke the one-folder Windows app (DSYNC-60): unsigned, uploaded as a test artifact only, never published"
         type: boolean

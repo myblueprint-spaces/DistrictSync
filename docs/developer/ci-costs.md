@@ -26,9 +26,9 @@ Each job is billed in whole minutes, rounded up, so a 20-second job costs a full
 | Pull request | `test` = fast gate: no-email, ruff, mypy, bandit, config validation, `python scripts/dev.py select gate` (contract, config, golden snapshots). Drift matrix (ubuntu) only if its paths changed. | Linux pack only if its paths changed | — |
 | Push to `main` | Full suite + 80% coverage (`-n auto`), `dependency-audit`; `test-windows` and drift (ubuntu) only if their paths changed | — | — |
 | `v*` tag | Everything: full suite, `test-windows`, drift on ubuntu + windows | — | `ci-green` waits for the tag's own CI run; Linux + macOS packs; MSI |
-| Dispatch | Everything | Windows + Linux (no macOS) | Rehearsal: MSI only, no macOS; release-shape: + macOS |
+| Dispatch | Everything | Windows + Linux (no macOS) | Rehearsal: MSI + Linux pack, no macOS; release-shape: + macOS |
 
-"Paths that need them" is [`scripts/ci_changes.py`](../../scripts/ci_changes.py): the Windows leg follows the scheduler, utils, SFTP, update, `main.py`, `app_config.py` and the CI setup, and the drift matrix follows `src/etl/`, `src/config/`, `config/mappings/` and the matrix fixtures. A base it cannot diff against runs every leg.
+"Paths that need them" is [`scripts/ci_changes.py`](../../scripts/ci_changes.py): the Windows leg follows the scheduler, utils, SFTP, update, `main.py`, `app_config.py`, the ETL loader, the CI setup, and any changed test file that carries a Windows-only test; and the drift matrix follows `src/etl/`, `src/config/`, `config/mappings/` and the matrix fixtures. A base it cannot diff against runs every leg.
 
 The land gate is the PR gate green on CI **plus** the full local suite green and quoted (`make check-full`). The full suite on `main` is the backstop: a red `main` run is a stop-the-line event, and it still gates a release because the tag's own CI run must be green.
 
@@ -37,7 +37,7 @@ The land gate is the PR gate green on CI **plus** the full local suite green and
 - Every `actions/upload-artifact` has an explicit `retention-days` of 7 or fewer (the default is 90). Today they are all 1.
 - Every workflow triggered by `pull_request` has `concurrency` with `cancel-in-progress` on pull requests, so a new push cancels the superseded run.
 - No workflow uses `pull_request_target`.
-- macOS runs only in `release.yml` on a tag or a release-shape dispatch; Windows pytest never runs on a pull request.
+- macOS runs only in `release.yml` on a tag or a release-shape dispatch (`flet-pack.yml`'s `macos` input defaults to off); Windows pytest never runs on a pull request.
 - `setup-python` caches pip downloads (`cache: pip`). Cache storage does not bill minutes, but it counts toward the 10 GB cache limit; old entries are evicted.
 
 ## Checking usage
