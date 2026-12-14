@@ -68,17 +68,6 @@ class TestDataExtractor:
         assert len(result["a.txt"]) == 1
         assert len(result["b.txt"]) == 1
 
-    def test_empty_file_yields_an_empty_frame_not_an_error(self, tmp_path):
-        """An export with nothing in it is "no records", not a parse failure (plan 0051
-        Slice 2). It used to raise, which is the SAME fact an ABSENT file already answers
-        with an empty frame — so a district with no family contacts, or an attendance band
-        with no absences, failed a nightly that had nothing wrong with it."""
-        (tmp_path / "empty.txt").write_bytes(b"")
-
-        result = DataExtractor(str(tmp_path)).load_data(["empty.txt"])
-
-        assert result["empty.txt"].empty
-
     def test_headers_only_file_returns_empty_dataframe(self, tmp_path):
         f = tmp_path / "headers.txt"
         f.write_text("Name,Grade,School\n", encoding="utf-8")

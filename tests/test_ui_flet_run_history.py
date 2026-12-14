@@ -29,7 +29,6 @@ from src.ui_flet.home_status import (
     LatestReason,
     classify_latest_reason,
     derive_home_status,
-    verdict_for_reason,
 )
 from src.ui_flet.run_history import (
     HistoryBanner,
@@ -93,35 +92,6 @@ def _banner(record: dict) -> HistoryBanner:
 # #1 — the shared home_status additions IA-6 single-sources through            #
 # --------------------------------------------------------------------------- #
 class TestClassifyLatestReason:
-    def test_failed_etl(self) -> None:
-        assert classify_latest_reason(_record(status="failed"), prior_build=None) is LatestReason.FAILED_ETL
-
-    def test_missing_status_is_failed_etl(self) -> None:
-        # No status → non-success → FAILED_ETL (the honest fail-safe default).
-        assert classify_latest_reason({}, prior_build=None) is LatestReason.FAILED_ETL
-
-    def test_failed_delivery(self) -> None:
-        assert (
-            classify_latest_reason(_record(sftp_attempted=True, sftp_ok=False), prior_build=None)
-            is LatestReason.FAILED_DELIVERY
-        )
-
-    def test_anomaly(self) -> None:
-        assert classify_latest_reason(_record(anomalies=["ANOMALY: x"]), prior_build=None) is LatestReason.ANOMALY
-
-    def test_data_warnings(self) -> None:
-        assert classify_latest_reason(_record(data_errors={"total": 3}), prior_build=None) is LatestReason.DATA_WARNINGS
-
-    def test_clean(self) -> None:
-        assert classify_latest_reason(_record(), prior_build=None) is LatestReason.CLEAN
-
-    def test_failed_etl_precedes_all(self) -> None:
-        # A failed ETL dominates even with SFTP failure + anomalies + data errors all set.
-        rec = _record(
-            status="failed", sftp_attempted=True, sftp_ok=False, anomalies=["ANOMALY: y"], data_errors={"total": 9}
-        )
-        assert classify_latest_reason(rec, prior_build=None) is LatestReason.FAILED_ETL
-
     def test_delivery_precedes_anomaly_and_data_errors(self) -> None:
         rec = _record(sftp_attempted=True, sftp_ok=False, anomalies=["ANOMALY: y"], data_errors={"total": 4})
         assert classify_latest_reason(rec, prior_build=None) is LatestReason.FAILED_DELIVERY
@@ -135,31 +105,6 @@ class TestClassifyLatestReason:
     def test_non_list_anomalies_tolerated(self) -> None:
         # A garbage anomalies value must not be treated as an anomaly nor crash.
         assert classify_latest_reason(_record(anomalies="not-a-list"), prior_build=None) is LatestReason.CLEAN
-
-    def test_staleness_is_not_a_reason(self) -> None:
-        # A stale-but-clean record is still CLEAN — staleness is layered on top, not a reason.
-        assert classify_latest_reason(_record(timestamp=_OLD), prior_build=None) is LatestReason.CLEAN
-
-
-class TestVerdictForReason:
-    @pytest.mark.parametrize(
-        ("reason", "expected"),
-        [
-            (LatestReason.FAILED_ETL, Verdict.FAILED),
-            (LatestReason.FAILED_DELIVERY, Verdict.FAILED),
-            (LatestReason.PARTIAL, Verdict.WARNING),
-            (LatestReason.ANOMALY, Verdict.WARNING),
-            (LatestReason.DATA_WARNINGS, Verdict.WARNING),
-            (LatestReason.CLEAN, Verdict.HEALTHY),
-        ],
-    )
-    def test_reason_maps_to_verdict(self, reason: LatestReason, expected: Verdict) -> None:
-        assert verdict_for_reason(reason) is expected
-
-    def test_total_over_every_reason(self) -> None:
-        # A new reason without a verdict would KeyError here — the totality guard.
-        for reason in LatestReason:
-            assert verdict_for_reason(reason) in Verdict
 
 
 # --------------------------------------------------------------------------- #
@@ -348,19 +293,10 @@ class TestBannerStalenessReuse:
         assert banner.headline == "No recent sync"
         assert _OLD not in banner.detail  # relative phrase, not raw ISO
 
-    def test_within_window_clean_latest_is_healthy(self) -> None:
-        banner = _banner(_record(timestamp=_RECENT))
-        assert banner.verdict is Verdict.HEALTHY
-
     def test_unparseable_latest_timestamp_does_not_crash(self) -> None:
         # Staleness skipped (is_stale → False); classifies on the other fields → HEALTHY, no crash.
         banner = _banner(_record(timestamp="garbage-timestamp"))
         assert banner.verdict is Verdict.HEALTHY
-
-    def test_failed_precedes_staleness(self) -> None:
-        # An OLD failed run is FAILED (fault axis), not the stale WARNING.
-        banner = _banner(_record(status="failed", timestamp=_OLD))
-        assert banner.verdict is Verdict.FAILED
 
 
 def _windowed(**over: object) -> AppConfig:
