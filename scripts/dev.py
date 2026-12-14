@@ -2,7 +2,7 @@
 """Local developer gates (DSYNC-132): one command each, the same on Windows, macOS and Linux.
 
 The developer runs the full suite and every check LOCALLY; CI runs only a fast gate on a
-pull request and the full suite after the merge (DSYNC-133). So this file
+pull request and the full suite after the merge (docs/developer/ci-costs.md). So this file
 is where the real gates live. ``make <target>`` wraps each subcommand; on a machine
 without ``make`` (a stock Windows box) run ``python scripts/dev.py <subcommand>`` instead.
 
@@ -12,7 +12,7 @@ without ``make`` (a stock Windows box) run ``python scripts/dev.py <subcommand>`
     select      print the selected test files: ``select changed`` or ``select gate``
 
 ``select gate`` is THE list of the high-value cross-district tests, the pull request's
-test gate on CI, so the PR gate and this script cannot drift apart.
+test gate on CI (ci.yml calls it), so the PR gate and this script cannot drift apart.
 """
 
 from __future__ import annotations

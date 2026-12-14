@@ -19,11 +19,11 @@ name: flet-pack
 #
 # ACTIONS MINUTES (DSYNC-56, owner decision 2026-11-04: "DistrictSync PRs Linux-only"):
 # a pull request packs and smokes the Linux leg only (`linux_only`, set by
-# flet-verify.yml on pull_request). workflow_dispatch leaves it off and gets all three
-# OSes; release.yml gets Linux and macOS (`windows_onefile: false`). macOS bills at 10x
-# and Windows at 2x against the org's shared quota, and a PR build is never shipped, so
-# the full proof runs where it matters: on dispatch and on every release, before
-# anything is published.
+# flet-verify.yml on pull_request). flet-verify's dispatch gets Windows and Linux (`macos:
+# false`); release.yml gets Linux and macOS (`windows_onefile: false`), macOS only on a tag or a
+# release-shape dispatch (DSYNC-133). macOS bills at 10x and Windows at 2x, and a PR build is
+# never shipped, so the full proof runs where it matters: on every release, before anything is
+# published.
 on:
   workflow_call:
     inputs:
@@ -37,6 +37,10 @@ on:
         default: false
       windows_onefile:
         description: "Include the Windows one-file exe in the matrix. release.yml turns it off: that download is retired (v3.32.0, DSYNC-105)"
+        type: boolean
+        default: true
+      macos:
+        description: "Include macOS in the one-file matrix (10x minutes): release.yml on a tag or a release-shape dispatch only (DSYNC-133)"
         type: boolean
         default: true
       windows_onedir:
@@ -67,7 +71,8 @@ jobs:
         # therefore derived from `runner.os` in the steps below (the `--add-data`
         # separator, the Windows-only `--icon`, the Windows-only `--require-close`).
         # windows_onefile off (release.yml) drops windows-latest; linux_only wins over it.
-        os: ${{ fromJSON(inputs.linux_only && '["ubuntu-22.04"]' || (inputs.windows_onefile && '["windows-latest","ubuntu-22.04","macos-latest"]' || '["ubuntu-22.04","macos-latest"]')) }}
+        # macos off (flet-verify; a release rehearsal) drops macos-latest the same way (DSYNC-133).
+        os: ${{ fromJSON(inputs.linux_only && '["ubuntu-22.04"]' || (inputs.windows_onefile && (inputs.macos && '["windows-latest","ubuntu-22.04","macos-latest"]' || '["windows-latest","ubuntu-22.04"]') || (inputs.macos && '["ubuntu-22.04","macos-latest"]' || '["ubuntu-22.04"]'))) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
