@@ -1,15 +1,24 @@
 #!/bin/sh
-# Commit-time gates. Checked once per `git commit`, locally, before the commit is
-# written; a non-zero exit aborts it. A git failure must never block a commit, so
+# Commit-time gates (fast, seconds). Installed by `make setup` (or
+# `python scripts/dev.py setup`), which runs `git config core.hooksPath .githooks`.
+# A non-zero exit aborts the commit. A git failure must never block a commit, so
 # resolve the root defensively and let a clean state pass.
 root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
-if command -v python3 >/dev/null 2>&1; then PY=python3; else PY=python; fi
 
-# 1. No plaintext email address in a tracked file. This repo is PUBLIC and handles
-#    student PII, so the cheapest place to stop a pasted district contact is before
-#    the commit exists. Whole-index scan (NOT `--staged`): a freshly `git add`ed file
-#    is already in the index so a new leak is seen, and re-scanning the rest is
-#    sub-second.
+# A Python 3 that really runs: on Windows `python3` can be the Store stub.
+PY=
+for c in python3 python; do
+    if "$c" -c "import sys; sys.exit(sys.version_info < (3, 9))" >/dev/null 2>&1; then PY=$c; break; fi
+done
+if [ -z "$PY" ]; then
+    echo "pre-commit: no Python 3 found on PATH; install it, then run: python scripts/dev.py setup" >&2
+    exit 1
+fi
+
+# 1. No plaintext email address in a tracked file. This repo handles student PII, so the
+#    cheapest place to stop a pasted district contact is before the commit exists.
+#    Whole-index scan (NOT `--staged`): a freshly `git add`ed file is already in the
+#    index so a new leak is seen, and re-scanning the rest is sub-second.
 #
 #    HONEST SCOPE: the script reads the WORKTREE copy of each indexed path, so a leak
 #    that was staged and then edited out of the working copy is committed WITHOUT being
@@ -21,6 +30,22 @@ out=$("$PY" "$root/scripts/check_no_emails.py" 2>&1)
 if [ $? -ne 0 ]; then
     printf '%s\n' "$out"
     exit 1
+fi
+
+# 2. ruff lint + format on the STAGED Python files only (same worktree-copy caveat as
+#    above). Fix with: ruff check --fix <file>; ruff format <file>; then `git add` again.
+if [ -n "$(git diff --cached --name-only --diff-filter=ACMR -- '*.py')" ]; then
+    if ! "$PY" -m ruff --version >/dev/null 2>&1; then
+        echo "pre-commit: ruff is not installed; run: python scripts/dev.py setup" >&2
+        exit 1
+    fi
+    # NUL-separated, so a path with a space or a non-ASCII name reaches ruff intact.
+    cd "$root" || exit 1
+    if ! git diff --cached --name-only -z --diff-filter=ACMR -- '*.py' | xargs -0 "$PY" -m ruff check ||
+       ! git diff --cached --name-only -z --diff-filter=ACMR -- '*.py' | xargs -0 "$PY" -m ruff format --check; then
+        echo "pre-commit: ruff found problems; fix: ruff check --fix <file>; ruff format <file>; git add <file>" >&2
+        exit 1
+    fi
 fi
 
 exit 0
