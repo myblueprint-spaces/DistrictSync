@@ -26,11 +26,15 @@ Handlers live in `src/main.py` (`_sftp_configure`, `_sftp_test`, `_sftp_show`, `
 
 ### Tests
 ```bash
-python -m pytest tests/ -v                    # all tests
-python -m pytest tests/ --cov=src --cov-report=term-missing --cov-fail-under=80  # with coverage
+make setup         # once per clone: dev requirements + core.hooksPath .githooks (no make: python scripts/dev.py setup)
+make check         # quick: ruff + the tests mapped from the changed files
+make check-full    # everything: no-email, ruff, mypy, bandit, full pytest + 80% coverage (the pre-push hook runs it)
+python -m pytest tests/ --cov=src --cov-report=term-missing --cov-fail-under=80  # the full suite by hand
 ```
 
-CI coverage gate 80% (`--cov-fail-under=80`). Coverage omits `src/utils/logger.py` and the `src/ui_flet` view glue (`shell`/`nav_rail`/`launcher`/`components`/`picker_field` + `screens/*`; configured in `pyproject.toml`). Benchmarks and the schema-drift matrix deselected by default (`-m 'not benchmark and not drift_matrix'` in addopts); the matrix (plan 0053 S13b) runs in CI's own `drift-matrix` job — locally `python -m pytest tests/test_schema_drift_matrix.py -m drift_matrix`.
+Local-first (DSYNC-132/133): the full suite runs on the developer's machine (`make check-full`, the pre-push hook; emergency skip `DISTRICTSYNC_SKIP_PREPUSH=1`). CI runs a fast gate on a pull request (no-email, ruff, mypy, bandit, config validation, `python scripts/dev.py select gate`) and the full suite with the coverage gate on `main` and on `v*` tags. Guide: `docs/developer/local-checks.md`; costs and what runs where: `docs/developer/ci-costs.md`.
+
+Coverage gate 80% (`--cov-fail-under=80`). Coverage omits `src/utils/logger.py` and the `src/ui_flet` view glue (`shell`/`nav_rail`/`launcher`/`components`/`picker_field` + `screens/*`; configured in `pyproject.toml`). Benchmarks and the schema-drift matrix deselected by default (`-m 'not benchmark and not drift_matrix'` in addopts); the matrix (plan 0053 S13b) runs in CI's own `drift-matrix` job (on tags, dispatch, or when its paths change: `scripts/ci_changes.py`) — locally `python -m pytest tests/test_schema_drift_matrix.py -m drift_matrix`.
 
 ### Lint + Format
 ```bash
@@ -68,10 +72,10 @@ python -m src.main   # no arguments → opens the native Flet desktop UI
 
 ### Build executables
 ```bash
-make build-win     # Windows .exe (run on Windows)
+make build-win     # Windows one-file .exe: a LOCAL packaging check only (run on Windows)
 ```
 
-Linux/macOS builds are produced by GitHub Actions on tag push. PyInstaller hidden imports: `pandas`, `yaml`, `logging.config`, `pydantic`, `pydantic_core`, plus the platform-specific keyring backend (`keyring.backends.Windows` / `keyring.backends.macOS` / `keyring.backends.SecretService` + `keyring.backends.libsecret`). `paramiko` and `keyring` are top-level imports in `src/sftp/uploader.py` so PyInstaller picks them up from static analysis — only the dynamically-discovered keyring backends still need explicit hidden-imports.
+Release assets (from v3.32.0): Windows ships ONLY the machine-wide MSI (`DistrictSync.msi`, built and signed in `release.yml`'s installer jobs); the one-file Windows exe (DSYNC-105) and the per-user `DistrictSync-Setup.exe` (DSYNC-104) are retired. Linux and macOS one-file builds are produced by GitHub Actions on tag push (`flet-pack.yml` via `release.yml`). Release process: `docs/developer/release.md`. PyInstaller hidden imports: `pandas`, `yaml`, `logging.config`, `pydantic`, `pydantic_core`, plus the platform-specific keyring backend (`keyring.backends.Windows` / `keyring.backends.macOS` / `keyring.backends.SecretService` + `keyring.backends.libsecret`). `paramiko` and `keyring` are top-level imports in `src/sftp/uploader.py` so PyInstaller picks them up from static analysis — only the dynamically-discovered keyring backends still need explicit hidden-imports.
 
 ## Architecture
 
@@ -212,6 +216,6 @@ GDE/source column names MUST come from the district `field_map` — never hardco
 - Tests use pandas DataFrames directly — no file I/O in unit tests
 - Mock datetime for school year tests: patch `src.etl.transformers.base.datetime`
 - Config tests validate against real YAML files and test Pydantic model behavior
-- CI: ruff check + ruff format + mypy (non-UI) + bandit + pytest (80% coverage gate) + config validation — every config `available_configs()` discovers, with the count pinned (see CLAUDE.md) so a deleted/unregistered config fails loudly (one spelling, `tests/_pins.py` `BUNDLED_CONFIG_COUNT`; ci.yml, the Makefile's `validate-config` list and the count sentences in this file and `docs/developer/configuration-reference.md` (each sentence in exactly one of them) are parity-pinned to it by `tests/test_config_count_pin.py`)
+- Gates: ruff check + ruff format + mypy (non-UI) + bandit + pytest (80% coverage gate, run locally by `make check-full` and on CI for `main`/tags) + config validation (CI, every event) — every config `available_configs()` discovers, with the count pinned (see CLAUDE.md) so a deleted/unregistered config fails loudly (one spelling, `tests/_pins.py` `BUNDLED_CONFIG_COUNT`; ci.yml, the Makefile's `validate-config` list and the count sentences in this file and `docs/developer/configuration-reference.md` (each sentence in exactly one of them) are parity-pinned to it by `tests/test_config_count_pin.py`)
 - **Golden output snapshots** (DSYNC-131): `tests/test_golden_snapshots.py` runs every bundled config against its contract fixture under a frozen clock and compares every entity CSV byte-for-byte (CRLF→LF is the one normalization) with `tests/snapshots/golden/<config>/`; a parity test requires one golden dir per bundled config and no orphans. Intended change → `python scripts/regen_golden.py [--config X]` (or `make regen-golden`) → review the snapshot diff in the PR. Workflow: `docs/developer/testing.md`.
 - **No vacuous greens.** An "X was not created/changed" assertion needs a positive twin proving the mechanism works at all (the `--dry-run`↔`write-run` `history.db` pair in `scripts/ci_flet_pack_smoke.py`); any literal copied out of `src/` into a standalone script/CI/doc needs a parity test tying it back. Full rule + incidents: `docs/CANDIDATES.md`.
