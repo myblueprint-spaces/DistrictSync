@@ -1,0 +1,37 @@
+#!/bin/sh
+# Push-time gate: the FULL local check (`make check-full` = `python scripts/dev.py
+# check-full`): no-email, ruff, mypy, bandit, and the whole pytest suite with the 80%
+# coverage gate. CI runs only a fast gate on a pull request, so this is where the full
+# suite runs before code leaves the machine (docs/developer/ci-costs.md).
+#
+# EMERGENCY SKIP: DISTRICTSYNC_SKIP_PREPUSH=1 git push ...
+#   Use only when you must push now (a broken machine, an urgent revert). Run
+#   `make check-full` as soon as you can, and quote it in the PR: the land gate still
+#   needs a local full-suite green. (`git push --no-verify` skips it too, silently;
+#   prefer the variable, which says so in the output.)
+root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+
+if [ "${DISTRICTSYNC_SKIP_PREPUSH:-}" = "1" ]; then
+    echo "pre-push: SKIPPED (DISTRICTSYNC_SKIP_PREPUSH=1). Run 'make check-full' before the PR lands." >&2
+    exit 0
+fi
+
+# Nothing to check when the push only deletes refs or only pushes tags.
+pushes_commits=0
+while read -r local_ref local_sha _remote_ref _remote_sha; do
+    case "$local_ref" in refs/tags/*) continue ;; esac
+    case "$local_sha" in *[!0]*) pushes_commits=1 ;; esac
+done
+[ "$pushes_commits" = "1" ] || exit 0
+
+PY=
+for c in python3 python; do
+    if "$c" -c "import sys; sys.exit(sys.version_info < (3, 9))" >/dev/null 2>&1; then PY=$c; break; fi
+done
+if [ -z "$PY" ]; then
+    echo "pre-push: no Python 3 found on PATH; install it, then run: python scripts/dev.py setup" >&2
+    exit 1
+fi
+
+echo "pre-push: running the full local check (several minutes). Emergency skip: DISTRICTSYNC_SKIP_PREPUSH=1" >&2
+cd "$root" && "$PY" scripts/dev.py check-full
