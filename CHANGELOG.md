@@ -13,6 +13,11 @@ Per-release download links and auto-generated commit notes live on the
 
 - **Golden output snapshots for every bundled config** (DSYNC-131, developer-facing): each district's CSV values are pinned in `tests/snapshots/golden/`.
 
+### Changed
+
+- **The installer's last page says what to do next:** open DistrictSync from the Start menu to set up your district
+  and nightly sync (DSYNC-128).
+
 ### Fixed
 
 - **The first-run setup window shows the myBlueprint icon.** On a new machine-wide install, the "Set up DistrictSync
