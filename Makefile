@@ -49,8 +49,8 @@ validate-config:
 FLET_DESKTOP_FLAVOR ?= light
 export FLET_DESKTOP_FLAVOR
 
-# Build the windowed/no-console/offline Flet-default .exe locally (Windows) — THE
-# public release binary. Packs src/main.py: no args → the Flet shell, --sis/--input/
+# Build the windowed/no-console/offline Flet-default .exe locally (Windows) — a LOCAL
+# packaging check only: since v3.32.0 a release ships the MSI, not this exe (DSYNC-105). Packs src/main.py: no args → the Flet shell, --sis/--input/
 # --output → the CLI. Mirrors .github/workflows/flet-pack.yml's Windows `flet pack`
 # invocation so a local build matches CI (same target, same flavor, same
 # hidden-imports, same raw PyInstaller args, same `;` --add-data separator).

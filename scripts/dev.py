@@ -8,7 +8,8 @@ without ``make`` (a stock Windows box) run ``python scripts/dev.py <subcommand>`
 
     setup       install the dev requirements and point git at the tracked hooks (.githooks/)
     check       quick: ruff, then only the tests that the changed files map to
-    check-full  everything CI's full run does: no-email, ruff, mypy, bandit, full pytest + 80% coverage
+    check-full  the full local gate: no-email, ruff, mypy, bandit, full pytest + 80% coverage
+                (config validation, the Windows leg and the drift matrix stay CI's)
     select      print the selected test files: ``select changed``, ``select gate`` or ``select pr``
 
 ``select gate`` is THE list of the high-value cross-district tests. ``select pr`` is what a

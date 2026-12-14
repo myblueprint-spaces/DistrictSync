@@ -3,6 +3,16 @@
 **Convention (adopted 2026-09-23):** every new entry carries a line `Supersedes: <date — title of the replaced entry>` (or `Supersedes: nothing`) directly under its heading, so a replaced decision is found by search rather than by reading prose.
 
 
+## 2026-12-14 - DSYNC-132/133: local-first gates and lean CI; the land gate becomes "PR gate green on CI plus the full suite green locally"
+
+Supersedes: 2026-07-30 land gate ("a slice is not landed until CI's own result is read and reported; a local green is not a green")
+
+**Decided.** Owner direction 2026-12-14: the repo goes private within months and Actions minutes will be billed (Windows 2x, macOS 10x), so the developer runs the full suite and checks locally (`make check-full`, the tracked pre-push hook) and CI runs only what is necessary. A pull request runs one fast gate (no-email, ruff, mypy, bandit, config validation, the cross-district tests plus the tests mapped from the changed files: `python scripts/dev.py select pr`). The full suite with the coverage gate runs on `main` after the merge and on `v*` tags; the Windows leg and the drift matrix run on tags, dispatch, or when their paths change; macOS only on a release. A slice lands when the PR gate is green on CI (quoted) and `make check-full` is green locally (quoted).
+
+**Why.** Before: 25.0 job-minutes per PR run (16.7 wall), almost all the full suite on every push. The 2026-07-30 rule distrusted local greens because local gates ran on Windows only; Windows is now exactly the leg CI skips on PRs, so the local run carries it, and the full suite on `main` plus the tag run (which `release.yml`'s `ci-green` waits for) stay as backstops.
+
+**Consequences.** A break the fast gate misses shows up on `main` after the merge, not on the PR: a red `main` stops the line. Numbers and the trigger table: `docs/developer/ci-costs.md`; the contributor path: `docs/developer/local-checks.md`.
+
 ## 2026-12-10 - DSYNC-104/105: v3.32.0 stops building and publishing the one-file Windows exe and the per-user Setup
 
 Supersedes: plan 0055 G4 ("keep publishing the one-file exe until every known district is confirmed migrated"), already dropped by round 3 R3-3

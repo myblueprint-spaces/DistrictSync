@@ -4,11 +4,14 @@ Guidance for Claude Code in this repo. Deliberately lean — the full text of ev
 
 ## Project Overview
 
-DistrictSync is a Python ETL tool that converts MyEducation BC General Data Extracts (GDEs) into SpacesEDU / myBlueprint+ Advanced CSV format. It processes GDE files (CSV or TXT, varies by district) and produces up to 8 output CSVs: the 5 SpacesEDU rostering files (Students, Staff, Family, Classes, Enrollments), 2 optional myBlueprint+ files (CourseInfo, StudentCourses) and an optional StudentAttendance feed, selected per-config via `global_config.enabled_entities`. Distributed as single-file PyInstaller executables for non-technical district users on district servers with task schedulers. Handles student PII.
+DistrictSync is a Python ETL tool that converts MyEducation BC General Data Extracts (GDEs) into SpacesEDU / myBlueprint+ Advanced CSV format. It processes GDE files (CSV or TXT, varies by district) and produces up to 8 output CSVs: the 5 SpacesEDU rostering files (Students, Staff, Family, Classes, Enrollments), 2 optional myBlueprint+ files (CourseInfo, StudentCourses) and an optional StudentAttendance feed, selected per-config via `global_config.enabled_entities`. Ships on Windows as one machine-wide MSI (`DistrictSync.msi` + `DistrictSync-GroupPolicy.zip`; MSI-only from v3.32.0, the one-file exe and per-user Setup are retired) and on Linux/macOS as packed builds (Linux one-file, macOS `.dmg` + binary), for non-technical district users on district servers with task schedulers. Handles student PII.
 
 ## Commands
 
 ```bash
+make setup                             # once per clone: dev requirements + core.hooksPath .githooks (no make? python scripts/dev.py setup)
+make check                             # quick: ruff + tests mapped from the changed files (python scripts/dev.py check)
+make check-full                        # no-email, ruff, mypy, bandit, full pytest + 80% coverage; the pre-push hook runs it
 python -m src.main --sis myedbc --input data/input --output data/output   # run (flags: --dry-run --diff --quality --sftp)
 python -m src.main                     # no args → native Flet desktop UI
 python -m src.main --diagnose          # read-only support report; exits 0; no passwords but NOT PII-free
@@ -20,17 +23,17 @@ python -m src.main --schedule-register --time HH:MM [--principal current|gmsa:D\
 python -m src.main --migrate                # read-only report: what moving to the machine-wide install involves (D1a)
 python -m src.main --migrate --apply        # move the nightly to this copy: probe, delete, re-register, or put the old one back (D1b)
 python -m src.main --configure --sis D --input I --output O   # headless Setup: saves district + folders (window's rules)
-python -m pytest tests/ -v
-python -m pytest tests/ --cov=src --cov-report=term-missing --cov-fail-under=80
-python -m pytest tests/test_schema_drift_matrix.py -m drift_matrix   # deselected by default; CI's own drift-matrix job
-ruff check src/ tests/ [--fix]; ruff format [--check] src/ tests/   # ruff>=0.15; CI runs check + format --check
+python -m pytest tests/ --cov=src --cov-report=term-missing --cov-fail-under=80   # the full suite by hand
+python -m pytest tests/test_schema_drift_matrix.py -m drift_matrix   # deselected by default; CI runs it on tags, dispatch, or when its paths change
+ruff check src/ tests/ scripts/ [--fix]; ruff format [--check] src/ tests/ scripts/   # ruff>=0.15; CI runs check + format --check
 mypy src/ --exclude 'src/ui_flet'      # CI-enforced; needs types-paramiko + types-PyYAML
 bandit -r src/ -q -c pyproject.toml    # -c is REQUIRED (B404/B603/B607 skips); the bare form false-fails on 4 Low findings in src/scheduler/
 make validate-config                   # validates all 21 configs
-make build-win                         # Windows .exe; Linux/macOS are built by GitHub Actions on tag push
+make build-win                         # Windows one-file exe: a LOCAL packaging check only; releases ship the MSI (release.yml)
 python scripts/check_no_emails.py      # no plaintext email in any tracked file (pre-commit + first CI step)
 ```
 
+- **Local first** (DSYNC-132/133): the full suite runs on your machine (`make check-full`, the pre-push hook; emergency skip `DISTRICTSYNC_SKIP_PREPUSH=1`). A PR runs CI's fast gate only; `main` and `v*` tags run the full suite. `docs/developer/local-checks.md`, `docs/developer/ci-costs.md`.
 - Coverage gate 80%; omits `src/utils/logger.py` + the `src/ui_flet` view glue (`shell`/`nav_rail`/`launcher`/`components`/`picker_field` + `screens/*`; `pyproject.toml`). Benchmarks and the drift matrix are deselected by default (`addopts`).
 - `--diagnose` is recognised in the argv pre-check beside `--elevated-apply` (before argparse). SFTP handlers: `src/main.py`; host must be in `validators.ALLOWED_SFTP_HOSTS`; password in the OS keyring (`KEYRING_SERVICE = "DistrictSync_SFTP"`); other settings in `config.json` under `paths.user_data_dir()`.
 - PyInstaller: the dynamically-discovered keyring backends need explicit hidden-imports; `paramiko`/`keyring` are top-level imports in `src/sftp/uploader.py` on purpose.
@@ -75,7 +78,7 @@ python scripts/check_no_emails.py      # no plaintext email in any tracked file 
 - **Zero-orphan invariant:** student enrollments + homeroom classes are filtered to `context.active_student_ids`; a staff member/class left out for a missing required value leaves no row.
 - StudentAttendance: DAILY WINS — a period row duplicating a daily student-day is suppressed; keyed on the student-day, NEVER a course code.
 - **`dry_run` writes NO run-store record** (`_store_run_record(..., *, dry_run)`); Convert's `_record_manual_run` bypasses that gate.
-- **Exit codes:** `0` ok (incl. PARTIAL without Family, and the other `MAY_BE_EMPTY` cases) · `1` ETL/arg/validation, no usable input, a missing/row-less file a CRITICAL entity needs (`incomplete_input`), or an EMPTY critical output (`empty_required_output`) · `2` stdin empty / mutually-exclusive flags · `3` SFTP delivery failed (output kept) · `4` `--schedule-register` registered (task kept) but its account positively lacks 'Log on as a batch job': denied, a local account whose whole token holds no grant, or the gMSA check run refused (DSYNC-111). Full contract: `architecture-notes.md#key-data-flow`.
+- **Exit codes:** `0` ok (incl. PARTIAL without Family, and the other `MAY_BE_EMPTY` cases) · `1` ETL/validation, no usable input, a missing/row-less file a CRITICAL entity needs (`incomplete_input`), or an EMPTY critical output (`empty_required_output`) · `2` argument misuse (argparse usage, more than one subcommand, a schedule option without `--schedule-register`, `--apply` without `--migrate`, an empty `--*-password-stdin`) · `--migrate` alone: `1` when the move needs doing · `3` SFTP delivery failed (output kept) · `4` `--schedule-register` registered (task kept) but its account positively lacks 'Log on as a batch job': denied, a local account whose whole token holds no grant, or the gMSA check run refused (DSYNC-111). Full contract: `architecture-notes.md#key-data-flow`.
 - `apply_field_map` is row-resilient (data errors are a separate axis; status stays `success`). `.copy()` DataFrames. Anomaly warning at >20% drop.
 
 ## Configurable Columns & Output Targeting (core rules)
@@ -112,7 +115,8 @@ python scripts/check_no_emails.py      # no plaintext email in any tracked file 
 
 ## Working notes
 
-- Land gate (owner decision 2026-07-30): a slice is not landed until CI's own result is read and reported (`gh pr checks --watch`, quoted); local gates run on Windows only, so a local green is not a green.
+- **How to make a change** (anyone, human or agent): `make setup` once → Jira ticket (below) → `git switch -c DSYNC-<n>-short-summary main` → edit + `make check` → commit (`DSYNC-<n> type(scope): summary`; pre-commit runs) → `make check-full` (pre-push runs it) → PR with the template's Jira field and the `check-full: PASSED` line quoted. Step by step: `docs/developer/local-checks.md`.
+- **Land gate** (DECISIONS 2026-12-14, replaces 2026-07-30): a slice lands when the PR gate is green on CI (read and quoted: `gh pr checks --watch`) **and** the full suite is green locally (`make check-full`, quoted). The full suite on `main` is the backstop: a red `main` run stops the line.
 - **Work tracking & PR naming:** every change has a ticket on the Jira DSYNC board, and the key `DSYNC-<n>` goes in the branch name (`DSYNC-123-short-summary`), the PR title (`DSYNC-123 type(scope): summary`) and the commit message; fill the PR template's Jira field; Done = merged, not released. **Create the ticket BEFORE the branch** (project DSYNC, Task or Bug) and never move its status: Jira automation does (branch → In Progress, PR opened → In Review, PR merged → Done). Recipe + rule spec: `docs/developer/jira-automation.md`. District/SIS onboarding is tracked on the separate TO board, not here. Releases (release ticket, `vX.Y.Z` Jira fix version, sign-off, rollback): `docs/developer/release.md`.
 - **Cross-check before a Required/row-set decision:** before a DECISIONS entry or contract row that marks a column Required, or adds or removes rows, check Product-Integration-Validation (`checklist.md`, `rules/`) and cite the rule id; if it disagrees say so in the entry. The Advanced CSV Google Doc is outdated — the contract and that repo are the sources (DSYNC-31; DSYNC-30 was this gap).
 - Docs: `docs/DECISIONS.md` (dated decisions), the Jira DSYNC board (backlog; `docs/ROADMAP.md` is only a pointer), `docs/INVARIANTS.md` (rules that must not be inverted), `docs/CANDIDATES.md` (staged lessons), `docs/developer/architecture-notes.md` (full rule text). In-flight plans live in `.claude/plans/` (landed ones are deleted; git history keeps them). Locate code with Glob/Grep.
