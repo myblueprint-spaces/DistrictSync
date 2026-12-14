@@ -1,8 +1,8 @@
 #!/bin/sh
 # Push-time gate: the FULL local check (`make check-full` = `python scripts/dev.py
 # check-full`): no-email, ruff, mypy, bandit, and the whole pytest suite with the 80%
-# coverage gate. CI runs only a fast gate on a pull request, so this is where the full
-# suite runs before code leaves the machine (docs/developer/ci-costs.md).
+# coverage gate. The full suite runs here before code leaves the machine
+# (docs/developer/local-checks.md).
 #
 # EMERGENCY SKIP: DISTRICTSYNC_SKIP_PREPUSH=1 git push ...
 #   Use only when you must push now (a broken machine, an urgent revert). Run
@@ -33,5 +33,9 @@ if [ -z "$PY" ]; then
     exit 1
 fi
 
+# The check runs on the working tree, not on the commits being pushed: say so when they differ.
+if [ -n "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+    echo "pre-push: WARNING: you have uncommitted changes; the check below includes them, the push does not." >&2
+fi
 echo "pre-push: running the full local check (several minutes). Emergency skip: DISTRICTSYNC_SKIP_PREPUSH=1" >&2
 cd "$root" && "$PY" scripts/dev.py check-full

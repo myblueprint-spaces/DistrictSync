@@ -128,3 +128,27 @@ def test_hooks_are_tracked_executable(name: str) -> None:
     out = dev._git("ls-files", "-s", f".githooks/{name}")
     assert out, f".githooks/{name} is not tracked"
     assert out[0].startswith("100755"), out[0]
+
+
+def test_a_tests_helper_module_maps_to_its_importers(fake_tests: Path) -> None:
+    """Review finding: `from tests._output_tree import ...` names neither the path nor the file name."""
+    (fake_tests / "test_tree_user.py").write_text("from tests._output_tree import tree\n", encoding="utf-8")
+    tests, broad = dev.select_for_changes(["tests/_output_tree.py"], fake_tests)
+    assert "tests/test_tree_user.py" in tests
+    assert not broad
+
+
+def test_a_snapshot_fixture_runs_the_golden_tests(fake_tests: Path) -> None:
+    tests, _ = dev.select_for_changes(["tests/snapshots/config/sd74myedbc_mapping.yaml"], fake_tests)
+    assert "tests/test_golden.py" in tests
+
+
+def test_a_src_file_nothing_names_is_flagged_broad_never_a_silent_green(fake_tests: Path) -> None:
+    tests, broad = dev.select_for_changes(["src/etl/nobody_imports_me.py"], fake_tests)
+    assert broad
+    assert "tests/test_contract.py" in tests  # positive twin: the gate still runs
+
+
+def test_a_doc_nothing_names_is_not_broad(fake_tests: Path) -> None:
+    tests, broad = dev.select_for_changes(["docs/nobody.md"], fake_tests)
+    assert (tests, broad) == ([], False)

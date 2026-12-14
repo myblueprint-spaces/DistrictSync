@@ -34,17 +34,18 @@ fi
 
 # 2. ruff lint + format on the STAGED Python files only (same worktree-copy caveat as
 #    above). Fix with: ruff check --fix <file>; ruff format <file>; then `git add` again.
-staged=$(git diff --cached --name-only --diff-filter=ACMR -- '*.py')
-if [ -n "$staged" ]; then
+if [ -n "$(git diff --cached --name-only --diff-filter=ACMR -- '*.py')" ]; then
     if ! "$PY" -m ruff --version >/dev/null 2>&1; then
         echo "pre-commit: ruff is not installed; run: python scripts/dev.py setup" >&2
         exit 1
     fi
-    # shellcheck disable=SC2086  # word-splitting the file list is intended (no spaces in repo paths)
-    (cd "$root" && "$PY" -m ruff check $staged && "$PY" -m ruff format --check $staged) || {
+    # NUL-separated, so a path with a space or a non-ASCII name reaches ruff intact.
+    cd "$root" || exit 1
+    if ! git diff --cached --name-only -z --diff-filter=ACMR -- '*.py' | xargs -0 "$PY" -m ruff check ||
+       ! git diff --cached --name-only -z --diff-filter=ACMR -- '*.py' | xargs -0 "$PY" -m ruff format --check; then
         echo "pre-commit: ruff found problems; fix: ruff check --fix <file>; ruff format <file>; git add <file>" >&2
         exit 1
-    }
+    fi
 fi
 
 exit 0

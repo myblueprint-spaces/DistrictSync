@@ -2,7 +2,7 @@
 """Local developer gates (DSYNC-132): one command each, the same on Windows, macOS and Linux.
 
 The developer runs the full suite and every check LOCALLY; CI runs only a fast gate on a
-pull request and the full suite after the merge (docs/developer/ci-costs.md). So this file
+pull request and the full suite after the merge (DSYNC-133). So this file
 is where the real gates live. ``make <target>`` wraps each subcommand; on a machine
 without ``make`` (a stock Windows box) run ``python scripts/dev.py <subcommand>`` instead.
 
@@ -11,8 +11,8 @@ without ``make`` (a stock Windows box) run ``python scripts/dev.py <subcommand>`
     check-full  everything CI's full run does: no-email, ruff, mypy, bandit, full pytest + 80% coverage
     select      print the selected test files: ``select changed`` or ``select gate``
 
-``select gate`` is THE list of tests a pull request runs on CI (ci.yml calls it), so the
-PR gate and this script cannot drift apart.
+``select gate`` is THE list of the high-value cross-district tests, the pull request's
+test gate on CI, so the PR gate and this script cannot drift apart.
 """
 
 from __future__ import annotations
@@ -128,17 +128,23 @@ def select_for_changes(changed: Iterable[str], tests_dir: Path = TESTS) -> tuple
             if (tests_dir.parent / rel).is_file():
                 selected.add(rel)
             continue
-        if rel.startswith(("src/", "config/")):
+        if rel.startswith(("src/", "config/", "tests/")):
+            # tests/ helpers and fixtures (snapshots, contract schema) feed the cross-district
+            # tests too, so they add the gate like product code does.
             touches_product = True
-        if rel.startswith("src/") and path.suffix == ".py":
+        hits: set[str] = set()
+        if rel.startswith(("src/", "tests/")) and path.suffix == ".py":
             pats = _module_patterns(rel)
-            selected.update(f"tests/{p.name}" for p, text in sources.items() if any(x.search(text) for x in pats))
-            selected.update(f"tests/{p.name}" for p in tests_dir.glob(f"test_{path.stem}*.py"))
-            continue
-        # Anything else (a doc, a workflow, a script, a mapping, a fixture): the tests that
-        # name it by its repo-relative path or its file name.
+            hits.update(f"tests/{p.name}" for p, text in sources.items() if any(x.search(text) for x in pats))
+            hits.update(f"tests/{p.name}" for p in tests_dir.glob(f"test_{path.stem.lstrip('_')}*.py"))
+        # Any file (a doc, a workflow, a script, a mapping, a fixture): the tests that name it
+        # by its repo-relative path or its file name.
         needles = {rel, path.name}
-        selected.update(f"tests/{p.name}" for p, text in sources.items() if any(n in text for n in needles))
+        hits.update(f"tests/{p.name}" for p, text in sources.items() if any(n in text for n in needles))
+        if not hits and rel.startswith(("src/", "tests/")):
+            # Nothing names it, so nothing proves it: never report a green that tested nothing.
+            broad = True
+        selected.update(hits)
     if touches_product or broad:
         selected.update(gate_tests(tests_dir))
     return sorted(selected), broad
@@ -171,7 +177,8 @@ def cmd_check() -> int:
     ok = _run("ruff format --check", [py, "-m", "ruff", "format", "--check", "src/", "tests/", "scripts/"]) and ok
     tests, broad = select_for_changes(changed_files())
     if broad:
-        print("\nNOTE: a shared test file or a dependency changed; only `check-full` covers that.")
+        print("\nNOTE: a change here can reach tests this check cannot pick (a shared test file, a dependency,")
+        print("or a file no test names). Only `check-full` covers it: run it before you push.")
     if tests:
         extra = ["-n", "auto"] if _have_xdist() and len(tests) > 3 else []
         ok = _run(f"pytest ({len(tests)} files)", [py, "-m", "pytest", "-q", *extra, *tests]) and ok
