@@ -227,6 +227,11 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setattr(migration_apply, "_uninstall", lambda exe: state["uninstalled"].append(exe) or 0)
     monkeypatch.setattr(migration_move, "_live_ops", lambda: state["ops"])
     monkeypatch.setattr(migration_move, "_clock", lambda: 0.0)  # always before the parent's deadline
+    # DSYNC-127: the parent's clock too. ``cli`` calls ``run`` with its ``now=datetime.now`` default, so a CLI test run
+    # between 01:30 and 02:30 found the 02:00 nightly inside the 30-minute guard and was refused. A test that passes
+    # ``now=`` still overrides this; the guard is proven by TestRefusedBeforeAnyChange's
+    # explicit clocks and, on the CLI path, by TestTheCommand's near-run twin.
+    monkeypatch.setitem(migration_apply.run.__kwdefaults__, "now", lambda: NOON)
     # The child (a real elevated_apply) checks an interactive-token registration against the signed-in account.
     monkeypatch.setattr(windows, "current_run_as_user", lambda: ADMIN)
 
@@ -1041,6 +1046,17 @@ class TestTheCommand:
         assert "Moved: " in out and SECRET not in out and SECRET not in caplog.text
         assert TASK_PASSWORD_ENV_VAR not in os.environ  # popped: no child inherits it
         assert cli_world["state"]["payloads"][0]["password"] == SECRET
+
+    def test_the_command_refuses_near_the_run_time_on_its_own_clock(self, cli_world, monkeypatch, capsys):
+        """DSYNC-127's twin: the fixture's NOON pin is what ``cli`` reads, so a pinned 01:45 is refused by the guard
+        (the flake was this path reading the real wall clock)."""
+        from src.main import TASK_PASSWORD_ENV_VAR, cli
+
+        monkeypatch.setenv(TASK_PASSWORD_ENV_VAR, SECRET)
+        monkeypatch.setitem(migration_apply.run.__kwdefaults__, "now", lambda: datetime(2026, 11, 28, 1, 45))
+        assert cli(["--migrate", "--apply"]) == 1
+        assert migration_apply.NEAR_RUN.format(time="02:00") in capsys.readouterr().out
+        assert cli_world["state"]["elevated"] == 0
 
     def test_exit_1_when_not_moved(self, cli_world, monkeypatch):
         from src.main import TASK_PASSWORD_ENV_VAR, cli
