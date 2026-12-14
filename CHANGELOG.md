@@ -9,11 +9,36 @@ Per-release download links and auto-generated commit notes live on the
 
 ## [Unreleased]
 
+## [3.32.0] - 2026-12-14
+
 ### Added
 
 - **The installer is branded** (DSYNC-125). `DistrictSync.msi` shows the myBlueprint banner and welcome art,
   the DistrictSync icon, and `myBlueprint Corp.` as the Publisher in Apps & features.
-- **A machine-wide installer for district servers** (attached to the release that first ships it).
+
+### Removed
+
+- **The single-file `DistrictSync-windows.exe` and the per-user `DistrictSync-Setup.exe` downloads** (DSYNC-105,
+  DSYNC-104). Windows now ships only the machine-wide `DistrictSync.msi`. A copy you already run keeps
+  working, nightly sync included; to move, install the MSI and see "Moving an existing copy" in the IT deployment
+  guide. Older releases keep their assets. Linux and macOS downloads are unchanged.
+
+## [3.31.1] - 2026-12-10
+
+### Fixed
+
+- **SD74: students now appear under their usual name everywhere.** SpacesEDU names a student's account from the
+  Preferred First Name and Preferred Last Name fields, which SD74's sync filled from the legal name, so a student
+  whose legal and usual names differ saw their legal name. Both Preferred fields now carry the usual name, the
+  same as First Name and Last Name. The legal name is used only for a student who has no usual name, so they
+  are still sent. Only SD74's output changes (DSYNC-124). District mappings can now name a `fallback` column
+  that is read only where the main column is blank (mapping format 1.17).
+
+## [3.31.0] - 2026-12-09
+
+### Added
+
+- **A machine-wide installer for district servers.**
   `DistrictSync.msi` installs DistrictSync for every
   account on the computer, in `C:\Program Files\myBlueprint.DistrictSync\`, so a service account or a managed
   service account can run the nightly sync. The first time an administrator opens it, one step sets the computer up
@@ -27,8 +52,8 @@ Per-release download links and auto-generated commit notes live on the
   delivery first, checks that Windows can start the installed copy as the nightly's account, schedules the nightly again
   with the same time, account and settings, and puts the old one back if that fails (DSYNC-116).
   `--diagnose` gains an Installation block. DistrictSync is built not to write Windows account names into its logs,
-  log file names or run history: it tells accounts apart with a short code. Districts already using `DistrictSync-windows.exe` or `DistrictSync-Setup.exe` do not
-  need to change anything. See the IT deployment guide (plan 0055).
+  log file names or run history: it tells accounts apart with a short code. Districts already using `DistrictSync-windows.exe` or `DistrictSync-Setup.exe` did not
+  need to change anything (3.32.0 then retired both downloads). See the IT deployment guide (plan 0055).
 
 - **The release now carries `DistrictSync.msi` and the Group Policy templates.** Each release attaches the signed
   machine-wide installer as `DistrictSync.msi` and the templates as `DistrictSync-GroupPolicy.zip`
@@ -36,32 +61,8 @@ Per-release download links and auto-generated commit notes live on the
   checked on a build machine before it is attached. Automatic updates are not switched on yet: to update, run the newer
   release's `DistrictSync.msi`. See the IT deployment guide (DSYNC-103).
 
-- **A Windows installer.** Each release now also has `DistrictSync-Setup.exe`, signed by
-  myBlueprint Corp. It installs DistrictSync for the signed-in Windows user without
-  administrator rights, adds a Start menu entry, and can be removed from Windows Settings ›
-  Apps. Your settings, run history and saved SFTP password stay where they are, so a computer
-  that used the single-file `DistrictSync-windows.exe` keeps them; schedule the nightly sync
-  again from the installed app so it runs the installed copy. **Automatic updates are not
-  switched on yet:** to update, download the newer release's `DistrictSync-Setup.exe` and run
-  it. When a later release switches updates on, run that release's installer once and it
-  will keep itself up to date from then on. The single-file `DistrictSync-windows.exe` is
-  still published and works as before (DSYNC-60 to DSYNC-68, DSYNC-87).
-
-### Removed
-
-- **The single-file `DistrictSync-windows.exe` and the per-user `DistrictSync-Setup.exe` downloads** (v3.32.0,
-  DSYNC-105, DSYNC-104). Windows now ships only the machine-wide `DistrictSync.msi`. A copy you already run keeps
-  working, nightly sync included; to move, install the MSI and see "Moving an existing copy" in the IT deployment
-  guide. Older releases keep their assets. Linux and macOS downloads are unchanged.
-
 ### Fixed
 
-- **SD74: students now appear under their usual name everywhere.** SpacesEDU names a student's account from the
-  Preferred First Name and Preferred Last Name fields, which SD74's sync filled from the legal name, so a student
-  whose legal and usual names differ saw their legal name. Both Preferred fields now carry the usual name, the
-  same as First Name and Last Name. The legal name is used only for a student who has no usual name, so they
-  are still sent. Only SD74's output changes (DSYNC-124). District mappings can now name a `fallback` column
-  that is read only where the main column is blank (mapping format 1.17).
 - **Setting up a server over remote PowerShell or SSH now works.** On Server Core managed over remote
   PowerShell (WinRM) or SSH, `DistrictSync.exe --machine-setup` stopped with "Could not start the shared-settings
   change", and every later step was refused because the computer was not set up. When you run DistrictSync from an
@@ -154,6 +155,21 @@ Per-release download links and auto-generated commit notes live on the
   the space, so the new copy stopped at once and the setup window never closed. It now closes the window and
   starts DistrictSync correctly. The same fix applies to the window that gives a second administrator access to
   the shared settings (DSYNC-114).
+
+## [3.30.0] - 2026-11-20
+
+### Added
+
+- **A Windows installer.** Each release now also has `DistrictSync-Setup.exe`, signed by
+  myBlueprint Corp. It installs DistrictSync for the signed-in Windows user without
+  administrator rights, adds a Start menu entry, and can be removed from Windows Settings ›
+  Apps. Your settings, run history and saved SFTP password stay where they are, so a computer
+  that used the single-file `DistrictSync-windows.exe` keeps them; schedule the nightly sync
+  again from the installed app so it runs the installed copy. **Automatic updates are not
+  switched on yet:** to update, download the newer release's `DistrictSync-Setup.exe` and run
+  it. When a later release switches updates on, run that release's installer once and it
+  will keep itself up to date from then on. The single-file `DistrictSync-windows.exe` was
+  still published beside it; 3.32.0 retired both (DSYNC-60 to DSYNC-68, DSYNC-87).
 
 ### Changed
 
