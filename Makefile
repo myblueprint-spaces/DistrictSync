@@ -1,4 +1,17 @@
-.PHONY: install test test-cov lint fmt typecheck build-win clean validate-config regen-golden
+.PHONY: setup check check-full install test test-cov lint fmt typecheck build-win clean validate-config regen-golden
+
+# Local-first gates (DSYNC-132). Each wraps scripts/dev.py, which is the real
+# implementation, so a machine without `make` (stock Windows) runs the same thing
+# with `python scripts/dev.py <target>`. Contributor guide: docs/developer/local-checks.md.
+setup:
+	python scripts/dev.py setup
+
+check:
+	python scripts/dev.py check
+
+check-full:
+	python scripts/dev.py check-full
+
 
 install:
 	pip install -r requirements.txt -r requirements-dev.txt

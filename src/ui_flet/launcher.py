@@ -257,6 +257,13 @@ def _show_error_dialog(message: str, *, log_folder: bool = True) -> None:  # pra
             page.title = "DistrictSync"
             page.window.width = 520
             page.window.height = 320
+            # The boot-error window may be up BECAUSE an app module failed to import: the icon is best-effort here.
+            try:
+                from src.ui_flet.components import brand_window
+
+                brand_window(page)
+            except Exception:  # nosec B110 - a missing icon must never hide the error
+                pass
 
             # Flet 0.85.3 `Window.destroy()` is a coroutine — a synchronous call is an
             # un-awaited no-op (Close would do nothing). Await it via an async handler;

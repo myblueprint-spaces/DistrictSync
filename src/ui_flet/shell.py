@@ -45,7 +45,6 @@ from src.ui_flet.screens.mapping import build_mapping
 from src.ui_flet.screens.run_history import build_run_history
 from src.ui_flet.screens.setup import build_setup
 from src.ui_flet.theme import build_theme
-from src.utils import paths
 from src.utils.build_flavor import is_installed_build
 
 logger = logging.getLogger(__name__)
@@ -679,10 +678,10 @@ def main(page: ft.Page) -> None:
             page.window.maximized = True
         # Brand the running window/title-bar/taskbar with the myBlueprint mark
         # (owner decision 2026-07-15: myB on the bar up top; the EXE file keeps the
-        # DistrictSync sync mark via flet-pack --icon). Resolved via the pure
-        # `paths.window_icon_path()` (dev tree vs frozen `_MEIPASS`); set LAST so a
+        # DistrictSync sync mark via flet-pack --icon). `components.brand_window` is the
+        # ONE icon setter, shared with every pre-shell window (DSYNC-129); set LAST so a
         # failure here can't skip sizing.
-        page.window.icon = str(paths.window_icon_path())
+        components.brand_window(page)
     except Exception:  # nosec B110 — window sizing/icon are native-only; harmless no-op in web mode
         pass
 

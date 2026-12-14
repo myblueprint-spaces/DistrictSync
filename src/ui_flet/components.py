@@ -55,7 +55,7 @@ from src.ui_flet.home_status import (
 from src.ui_flet.humanize import ENTITY_LABELS
 from src.ui_flet.run_history import RunRow, SftpDelivery
 from src.ui_flet.verdict import Verdict, verdict_visuals
-from src.utils.paths import user_log_file
+from src.utils.paths import user_log_file, window_icon_path
 
 
 # --------------------------------------------------------------------------- #
@@ -620,6 +620,17 @@ def page_header(
             controls=row_controls,
         ),
     )
+
+
+def brand_window(page: ft.Page) -> None:
+    """Put the myBlueprint mark on the window's title bar and taskbar button: the ONE place every DistrictSync window
+    (the shell and each pre-shell window) sets ``page.window.icon``.
+
+    DSYNC-129: the machine-setup window set only its title and size, so a fresh machine-wide install showed Flet's
+    default icon there while the main window showed the mark. Never raises: a missing icon must not stop a window."""
+    # Native-only: a harmless no-op in web mode or with the icon missing.
+    with contextlib.suppress(Exception):
+        page.window.icon = str(window_icon_path())
 
 
 def pre_shell_frame(title: str, body: ft.Control, footer: ft.Control) -> ft.Container:
