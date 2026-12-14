@@ -1,6 +1,6 @@
 # Local checks: how to make a change
 
-DistrictSync's full test suite and code checks run **on your machine** before you push. GitHub Actions minutes cost money once the repo is private, so CI is being narrowed to a fast pull-request gate, with the full suite running on `main` after the merge as a backstop (DSYNC-133).
+DistrictSync's full test suite and code checks run **on your machine** before you push. A pull request on GitHub runs only a fast gate; the full suite runs again on `main` after the merge as a backstop. Why: Actions minutes cost money once the repo is private (see [`ci-costs.md`](ci-costs.md)).
 
 This page is written for anyone, including a person new to the project or an AI agent. Follow it in order.
 
@@ -36,8 +36,8 @@ It installs the development tools (`requirements-dev.txt`) and runs `git config 
 | pre-commit hook | `scripts/check_no_emails.py`; `ruff check` and `ruff format --check` on staged `.py` files | every `git commit` |
 | `make check` | `ruff check` and `ruff format --check` on `src/ tests/ scripts/`; pytest on the tests mapped from changed files | while you work |
 | `make check-full` / pre-push hook | no-email, ruff, `mypy src/ --exclude src/ui_flet`, `bandit -r src/ -q -c pyproject.toml`, `pytest tests/ --cov=src --cov-fail-under=80` | before every push |
-| PR on GitHub (from DSYNC-133) | the fast gate: no-email, ruff, mypy, bandit, config validation, `python scripts/dev.py select gate` | every PR push |
-| `main` on GitHub (from DSYNC-133) | the full suite with coverage | after every merge |
+| PR on GitHub | the fast gate: no-email, ruff, mypy, bandit, config validation, `python scripts/dev.py select pr` (the gate plus the tests your changes map to) | every PR push |
+| `main` on GitHub | the full suite with coverage | after every merge |
 
 How `make check` picks tests: a changed `tests/test_*.py` runs itself; a changed `.py` module under `src/` or `tests/` runs every test file that imports it; any changed file also runs the test files that name it by path or file name. A change under `src/`, `config/` or `tests/` also runs the gate (contract, config and golden-snapshot tests). When a change can reach tests `check` cannot pick (`tests/conftest.py`, `tests/_pins.py`, `pyproject.toml`, a requirements file, or a `src/`/`tests/` file no test names), it prints a NOTE: run `check-full` before you push.
 

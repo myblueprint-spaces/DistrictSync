@@ -25,7 +25,7 @@ on:
 jobs:
   # -----------------------------------------------------------------------
   # Gate on CI's own result for THIS commit instead of re-running the suite
-  # (DSYNC-54). ci.yml already ran tests + the 80% coverage gate (plus lint,
+  # (DSYNC-54). ci.yml's tag run already ran tests + the 80% coverage gate (plus lint,
   # types, bandit, configs, Windows and the drift matrix, which the old copy here
   # did not) on the pushed commit; re-running it cost ~17 minutes per release.
   # Fails CLOSED: no CI run for the commit, or no green one, stops the release.
@@ -43,7 +43,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          runs=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA"             --limit 20 --json databaseId,status,conclusion)
+          # On a v* tag only the TAG's own CI run counts (DSYNC-133): it is the run that executes
+          # test-windows and the drift matrix on both OSes, while a main-push run on the same commit
+          # ran only the legs its paths needed. It starts with this workflow, so wait for it to appear.
+          # On a dispatch (a rehearsal) any green CI run on the commit counts, as before.
+          filter=()
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then filter=(--event push --branch "${GITHUB_REF#refs/tags/}"); fi
+          for attempt in $(seq 1 20); do
+            runs=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" "${filter[@]}" \
+              --limit 20 --json databaseId,status,conclusion)
+            if [ "$(jq length <<<"$runs")" -gt 0 ] || [ "$GITHUB_EVENT_NAME" != "push" ]; then break; fi
+            echo "waiting for the tag's CI run to appear ($attempt/20)"; sleep 15
+          done
           echo "CI runs for $GITHUB_SHA: $runs"
           if [ "$(jq '[.[] | select(.conclusion == "success")] | length' <<<"$runs")" -gt 0 ]; then
             echo "CI is green on $GITHUB_SHA"; exit 0
@@ -54,7 +65,7 @@ jobs:
             gh run watch "$pending" -R "$GITHUB_REPOSITORY" --exit-status --interval 30
             exit 0
           fi
-          echo "::error::no green CI run on $GITHUB_SHA - push it to main (or a PR) and let CI pass first"
+          echo "::error::no green CI run on $GITHUB_SHA - a tag needs its own CI run green; a dispatch needs any green run"
           exit 1
 
   # -----------------------------------------------------------------------
@@ -70,6 +81,9 @@ jobs:
     with:
       upload: true # PR builds (flet-verify.yml) upload nothing (DSYNC-54)
       windows_onefile: false # retired in v3.32.0 (DSYNC-105); flet-verify still builds it as a packaging check
+      # macOS bills at 10x (DSYNC-133): only a tag, or the release-shape dispatch whose publish-dry
+      # assembles the would-be release, builds it. A plain rehearsal dispatch is about the MSI.
+      macos: ${{ github.event_name == 'push' || inputs.msi_path == 'release-shape' }}
 
   # -----------------------------------------------------------------------
   # The Windows INSTALLER (plan 0054 S6a, DSYNC-67; plan 0055, the machine-wide MSI).

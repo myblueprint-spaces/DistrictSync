@@ -1,39 +1,83 @@
 name: CI
 
+# LEAN CI (DSYNC-133, owner direction 2026-12-14): the repo goes private within months and
+# Actions minutes will be billed (Windows 2x, macOS 10x). The developer runs the full suite
+# and every check LOCALLY (`make check-full`, the pre-push hook: docs/developer/local-checks.md);
+# CI runs only what is necessary. docs/developer/ci-costs.md has the numbers.
+#
+#   pull request   -> `test` is the fast gate: no-email, ruff, mypy, bandit, config validation, the
+#                     cross-district tests (contract, config, golden snapshots) and the tests mapped
+#                     from the changed files (`python scripts/dev.py select pr`). drift-matrix
+#                     (ubuntu) only when its paths change.
+#   push to main   -> `test` runs the FULL suite with the 80% coverage gate (the post-merge backstop);
+#                     test-windows and drift-matrix only when their paths change.
+#   v* tag         -> everything: full suite, test-windows, drift-matrix on both OSes. release.yml's
+#   / dispatch        ci-green gate waits on the TAG's own run, so all of it still gates a release.
+#
+# Which paths "need" the Windows leg or the drift matrix is scripts/ci_changes.py (stdlib, tested);
+# a base it cannot diff against runs every leg. tests/test_ci_workflow_shape.py pins this shape.
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 # One run per PR (DSYNC-54): a new push cancels the PR's in-flight run, which a
-# later run supersedes anyway. Runs on main/dispatch are never cancelled.
+# later run supersedes anyway. Runs on main/tags/dispatch are never cancelled.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      windows: ${{ steps.legs.outputs.windows }}
+      drift: ${{ steps.legs.outputs.drift }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # scripts/ci_changes.py diffs against the PR base or the previous main
 
       - name: Set up Python 3.13
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements*.txt
 
-      # This repo is PUBLIC and handles student PII. The pre-commit hook runs the same
-      # scan, but a `--no-verify` commit (or a contributor without core.hooksPath set)
-      # bypasses it, so CI is the backstop that actually blocks the merge.
+      # This repo handles student PII. The pre-commit hook runs the same scan, but a
+      # `--no-verify` commit (or a contributor without core.hooksPath set) bypasses it, so
+      # CI is the backstop that actually blocks the merge.
       #
       # Placed here, BEFORE `pip install`, because the script is stdlib-only + `git` — so
-      # a leak fails the job in ~15s instead of after the dependency install and the full
-      # suite. A leak is a disclosure; the clock matters. The script's docstring carries
+      # a leak fails the job in ~15s instead of after the dependency install and the
+      # tests. A leak is a disclosure; the clock matters. The script's docstring carries
       # the allowlist model and its ONE declared gap (tests/ is exempt — synthetic data
       # by contract).
       - name: Check for plaintext email addresses
         run: python scripts/check_no_emails.py
+
+      # Which optional legs this change needs (stdlib only, so it runs before the install).
+      # A tag or a dispatch always runs every leg.
+      - name: Decide the optional legs
+        id: legs
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT" = "pull_request" ]; then base="$PR_BASE";
+          elif [ "$EVENT" = "push" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then base="$PUSH_BEFORE";
+          else base=""; fi
+          python scripts/ci_changes.py "$base" "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
 
       - name: Install dependencies
         run: |
@@ -85,10 +129,10 @@ jobs:
           python scripts/updater_package.py install --source .shared-updater
 
       - name: Lint with ruff
-        run: ruff check src/ tests/
+        run: ruff check src/ tests/ scripts/
 
       - name: Check formatting with ruff
-        run: ruff format --check src/ tests/
+        run: ruff format --check src/ tests/ scripts/
 
       - name: Type-check with mypy
         run: mypy src/ --exclude 'src/ui_flet'
@@ -96,10 +140,28 @@ jobs:
       - name: Security scan with bandit
         run: bandit -r src/ -q -c pyproject.toml
 
+      # The PR gate: the cross-district tests (`select gate`) plus the tests mapped from the files
+      # this PR changes, by the same selector `make check` uses; a change that can reach any test
+      # (conftest, pins, dependencies, a file no test names) runs the whole suite. No coverage
+      # gate here: the full suite with coverage ran on the developer's machine (the land gate
+      # quotes it) and runs again on main.
+      - name: Run the pull-request test gate
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          DISTRICTSYNC_REQUIRE_UPDATER: ""
+        run: |
+          tests=$(python scripts/dev.py select pr)
+          echo "$tests"
+          python -m pytest -q -n auto $tests
+
+      # The post-merge backstop and the release proof: the WHOLE suite, the 80% coverage gate.
+      # `-n auto` spreads it over the runner's cores (pytest-xdist).
       - name: Run tests with coverage
+        if: github.event_name != 'pull_request'
         env:
           DISTRICTSYNC_REQUIRE_UPDATER: ${{ github.event_name == 'push' && '1' || '' }}
-        run: python -m pytest tests/ --cov=src --cov-report=term-missing --cov-fail-under=80
+        run: python -m pytest tests/ -n auto --cov=src --cov-report=term-missing --cov-fail-under=80
 
       # Validate EVERY discoverable mapping config, derived from available_configs()
       # rather than a hand-kept list — the old inline list named the 7 district
@@ -130,30 +192,22 @@ jobs:
 
   # A SECOND pytest leg on Windows (plan 0049 S-1a-i.5). The suite carries
   # ``WINDOWS_ONLY``-marked tests — the real DPAPI round trips, the winreg access-mask
-  # parity pin — that have never once run in CI: the job above is ubuntu-only, so they
-  # skipped on every pull request and were verified only on a developer's machine.
-  # Machine scope seals a credential with DPAPI, so "verified locally" is not enough.
+  # parity pin — that the ubuntu job skips. Machine scope seals a credential with DPAPI.
   #
-  # Deliberately NOT a copy of the job above:
-  #   * NO coverage gate. Coverage stays the ubuntu job's single gate — a second
-  #     ``--cov-fail-under`` over a different skip set is a second, differently
-  #     calibrated gate that would fail for reasons nobody changed.
-  #   * NO lint / type / security / config steps — those are OS-independent and already
-  #     enforced once.
-  #   * The ubuntu job's name and steps are UNCHANGED, so the existing required check
-  #     keeps its identity.
+  # Deliberately NOT a copy of the job above: NO coverage gate (the ubuntu job is the single
+  # gate), NO lint / type / security / config steps (OS-independent, enforced once).
   # No test may depend on the runner's real elevation state or on how this box is
   # provisioned: every such branch is driven by monkeypatch on both legs.
   #
-  # NOT on pull requests (DSYNC-56, owner decision 2026-11-04: "DistrictSync PRs
-  # Linux-only"). Windows minutes bill at 2x against the org's shared Actions quota,
-  # so this leg runs on the push to main instead. A release still gets it: release.yml's
-  # `ci-green` gate needs a green CI run on the released commit, and that run is the
-  # main push, which includes this job. A Windows-only break therefore shows up on main
-  # after the merge, not on the PR.
+  # NEVER on a pull request (DSYNC-56, "DistrictSync PRs Linux-only"). On the push to main
+  # only when scripts/ci_changes.py says a Windows-relevant path changed (DSYNC-133); always
+  # on a v* tag and a dispatch. Windows bills at 2x, and the developer's own check-full runs
+  # on Windows. A release still gets it: release.yml's `ci-green` waits on the tag's own run.
   test-windows:
-    if: github.event_name != 'pull_request'
+    needs: test
+    if: github.event_name != 'pull_request' && needs.test.outputs.windows == 'true'
     runs-on: windows-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -161,6 +215,8 @@ jobs:
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements*.txt
 
       - name: Install dependencies
         run: |
@@ -214,28 +270,29 @@ jobs:
       - name: Run tests
         env:
           DISTRICTSYNC_REQUIRE_UPDATER: ${{ github.event_name == 'push' && '1' || '' }}
-        run: python -m pytest tests/ -q
+        run: python -m pytest tests/ -q -n auto
 
   # The schema-drift matrix (plan 0053 S13b): every bundled config x every headered source
   # file its contract fixture writes x every column in it, dropped one at a time and run
-  # through the whole pipeline (~1,000 in-process runs). Its OWN job — its own time budget,
-  # as the plan's sizing finding asked — because it is ~3.5 minutes locally and would be the
-  # largest module in the suite by far. The `drift_matrix` marker is deselected by the
-  # default `addopts` (pyproject.toml), so the two jobs above do NOT run it; this job is
-  # where it runs, on both OSes the suite runs on. tests/test_schema_drift_matrix.py pins
-  # that this step exists (the deselection can never orphan the matrix).
-  #   * NO coverage gate — the ubuntu `test` job stays the single coverage gate.
-  #   * NO lint / type / security / config steps — enforced once above.
-  #   * The windows leg is NOT on pull requests (DSYNC-56, same reason as `test-windows`
-  #     above): a PR runs the ubuntu leg only, the push to main runs both. The OS list is
-  #     chosen by expression rather than a job-level `if`, because a job-level `if` cannot
-  #     see `matrix` and a step-level skip still bills each job's minimum minute.
+  # through the whole pipeline (~1,000 in-process runs). Its OWN job, its own time budget.
+  # The `drift_matrix` marker is deselected by the default `addopts` (pyproject.toml), so the
+  # jobs above do NOT run it; tests/test_schema_drift_matrix.py pins that this step exists
+  # (the deselection can never orphan the matrix). NO coverage gate, NO lint steps.
+  #   * Runs only when scripts/ci_changes.py says a drift-relevant path changed (the pipeline,
+  #     the config model, a mapping, the matrix or its fixtures), and always on a tag or a
+  #     dispatch (DSYNC-133).
+  #   * ubuntu on a pull request and on main; windows joins on a tag or a dispatch only
+  #     (DSYNC-56, DSYNC-133). The OS list is chosen by expression rather than a job-level
+  #     `if`, because a job-level `if` cannot see `matrix`.
   drift-matrix:
+    needs: test
+    if: needs.test.outputs.drift == 'true'
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","windows-latest"]') }}
+        os: ${{ fromJSON((github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && '["ubuntu-latest"]' || '["ubuntu-latest","windows-latest"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -243,6 +300,8 @@ jobs:
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements*.txt
 
       - name: Install dependencies
         run: |
@@ -251,7 +310,7 @@ jobs:
           pip install paramiko keyring  # optional SFTP deps (needed by sftp/scheduler modules)
 
       - name: Run the schema-drift matrix
-        run: python -m pytest tests/test_schema_drift_matrix.py -m drift_matrix -q -rx
+        run: python -m pytest tests/test_schema_drift_matrix.py -m drift_matrix -q -rx -n auto
 
   # Dependency CVE scan (Jira DSYNC-8). REPORT-ONLY for now: `continue-on-error` keeps a
   # finding from failing the build, and the findings land in the job summary. Making it
@@ -260,7 +319,10 @@ jobs:
   # pip-audit is installed on its own (pinned), not via requirements-dev.txt, so this job
   # stays fast and does not pull the dev toolchain.
   # tests/test_ci_dependency_audit.py pins that this job exists and stays report-only.
+  # Not on pull requests (DSYNC-133): report-only, so a PR run of it gates nothing; main, tags
+  # and dispatch still produce the report.
   dependency-audit:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:

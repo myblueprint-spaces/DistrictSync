@@ -2,17 +2,19 @@
 """Local developer gates (DSYNC-132): one command each, the same on Windows, macOS and Linux.
 
 The developer runs the full suite and every check LOCALLY; CI runs only a fast gate on a
-pull request and the full suite after the merge (DSYNC-133). So this file
+pull request and the full suite after the merge (docs/developer/ci-costs.md). So this file
 is where the real gates live. ``make <target>`` wraps each subcommand; on a machine
 without ``make`` (a stock Windows box) run ``python scripts/dev.py <subcommand>`` instead.
 
     setup       install the dev requirements and point git at the tracked hooks (.githooks/)
     check       quick: ruff, then only the tests that the changed files map to
     check-full  everything CI's full run does: no-email, ruff, mypy, bandit, full pytest + 80% coverage
-    select      print the selected test files: ``select changed`` or ``select gate``
+    select      print the selected test files: ``select changed``, ``select gate`` or ``select pr``
 
-``select gate`` is THE list of the high-value cross-district tests, the pull request's
-test gate on CI, so the PR gate and this script cannot drift apart.
+``select gate`` is THE list of the high-value cross-district tests. ``select pr`` is what a
+pull request runs on CI (ci.yml calls it): the gate plus the tests mapped from the files the
+PR changes, or ``tests/`` (the whole suite) when a change can reach any test. So the PR gate
+and ``make check`` share one selector and cannot drift apart.
 """
 
 from __future__ import annotations
@@ -210,7 +212,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     sub.add_parser("check")
     sub.add_parser("check-full")
     sel = sub.add_parser("select")
-    sel.add_argument("which", choices=["changed", "gate"])
+    sel.add_argument("which", choices=["changed", "gate", "pr"])
     args = parser.parse_args(argv)
     if args.command == "setup":
         return cmd_setup()
@@ -218,7 +220,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return cmd_check()
     if args.command == "check-full":
         return cmd_check_full()
-    tests = gate_tests() if args.which == "gate" else select_for_changes(changed_files())[0]
+    if args.which == "gate":
+        tests = gate_tests()
+    else:
+        tests, broad = select_for_changes(changed_files())
+        if args.which == "pr":
+            tests = ["tests/"] if broad else sorted(set(tests) | set(gate_tests()))
     print("\n".join(tests))
     return 0
 

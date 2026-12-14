@@ -5,6 +5,8 @@
 pytest>=7.0
 pytest-cov>=4.0
 pytest-benchmark>=4.0
+# -n auto: CI's full run and the local check-full spread the suite over the cores (DSYNC-133).
+pytest-xdist>=3.6
 hypothesis>=6.168.0
 pytest-playwright>=0.9.0
 pytest-sftpserver>=1.3

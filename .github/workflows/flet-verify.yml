@@ -41,13 +41,14 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # A pull request packs + smokes Linux only (DSYNC-56, owner decision 2026-11-04);
-# workflow_dispatch still runs all three OSes; a release (release.yml) runs Linux and macOS,
-# since the Windows one-file exe is retired from releases (v3.32.0, DSYNC-105).
+# workflow_dispatch runs Windows and Linux; macOS (10x minutes) runs only in release.yml on a
+# tag (DSYNC-133). The Windows one-file exe is retired from releases (v3.32.0, DSYNC-105).
 jobs:
   pack:
     uses: ./.github/workflows/flet-pack.yml
     with:
       linux_only: ${{ github.event_name == 'pull_request' }}
+      macos: false # macOS only on a tag, in release.yml (DSYNC-133)
       # DSYNC-60: the one-folder Windows build runs on a manual dispatch only (a pull request
       # stays Linux-only, DSYNC-56). release.yml does not ask for it yet.
       windows_onedir: ${{ github.event_name == 'workflow_dispatch' }}

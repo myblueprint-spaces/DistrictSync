@@ -721,11 +721,21 @@ class TestRetiredWindowsDownloads:
         assert "DistrictSync-windows-msi-signed" in text  # positive twin
 
     def test_the_release_build_drops_windows_from_the_one_file_matrix(self):
-        assert JOBS["build-flet"]["with"] == {"upload": True, "windows_onefile": False}
+        assert JOBS["build-flet"]["with"] == {
+            "upload": True,
+            "windows_onefile": False,
+            "macos": "${{ github.event_name == 'push' || inputs.msi_path == 'release-shape' }}",
+        }
         assert _one_file_matrix(linux_only=False, windows_onefile=False) == ["ubuntu-22.04", "macos-latest"]
+        assert _one_file_matrix(linux_only=False, windows_onefile=False, macos=False) == ["ubuntu-22.04"]
 
-    def test_flet_verify_still_builds_all_three_and_a_pr_only_linux(self):
+    def test_flet_verify_builds_windows_and_linux_and_a_pr_only_linux(self):
         assert "windows_onefile" not in _load("flet-verify.yml")["jobs"]["pack"]["with"]
+        assert _load("flet-verify.yml")["jobs"]["pack"]["with"]["macos"] is False  # macOS: tags only (DSYNC-133)
+        assert _one_file_matrix(linux_only=False, windows_onefile=True, macos=False) == [
+            "windows-latest",
+            "ubuntu-22.04",
+        ]
         assert _load("flet-pack.yml")[True]["workflow_call"]["inputs"]["windows_onefile"]["default"] is True
         assert _one_file_matrix(linux_only=False, windows_onefile=True) == [
             "windows-latest",
@@ -746,13 +756,13 @@ class TestRetiredWindowsDownloads:
         assert "\n## Moving an existing copy\n" in guide  # the anchor the notes link to
 
 
-def _one_file_matrix(*, linux_only: bool, windows_onefile: bool) -> list[str]:
+def _one_file_matrix(*, linux_only: bool, windows_onefile: bool, macos: bool = True) -> list[str]:
     import json
 
     flet_pack = _load("flet-pack.yml")
     expr = flet_pack["jobs"]["pack"]["strategy"]["matrix"]["os"]
     assert expr.startswith("${{ fromJSON(") and expr.endswith(") }}")
-    ctx = {"inputs.linux_only": linux_only, "inputs.windows_onefile": windows_onefile}
+    ctx = {"inputs.linux_only": linux_only, "inputs.windows_onefile": windows_onefile, "inputs.macos": macos}
     return json.loads(_evaluate(expr[len("${{ fromJSON(") : -len(") }}")], ctx))
 
 
