@@ -281,6 +281,18 @@ The one-file exe keeps shipping. From the first MSI release it shows one Home ba
 | T19 | Not run locally | The Intune half needs a tenant. Group Policy software install could be run on the lab domain. |
 | T22 | To run on the release ticket | SmartScreen on a fresh download. |
 
+### Results, round 3: the real server (2026-12-10, owner-validated; DSYNC-121, DSYNC-124, DSYNC-125)
+
+The first rows run outside the lab, on the hosted SD74 server (`docs/developer/sd74-hosted-server.md`) with SD74's real nightly drop, by the owner. No host or account names are recorded here.
+
+| Row | Result | Evidence and notes |
+|---|---|---|
+| T1 (fresh install, window, Convert and Schedule) | PASS | v3.31.0 (main 336258c), the first release carrying the signed `DistrictSync.msi`, installed fresh from the release page. Machine setup, the district and folders, Convert, Deliver and the nightly all worked. This closes T1's Convert and signed-in Schedule parts left open in round 2. |
+| T9 (MSI over MSI) | PASS | The same server upgraded v3.31.0 to v3.31.1 (main 5f360db) by running the newer `DistrictSync.msi` over it. The app shows 3.31.1 and the output carries SD74's usual names (DSYNC-124, recorded there). |
+| Branded MSI (DSYNC-125) | PASS on the runner | `release-shape` dry run 49311501807 (main 1fc83c2, v3.32.0's commit) green: it assembled `DistrictSync.msi`, `DistrictSync-GroupPolicy.zip`, `DistrictSync-linux`, `DistrictSync-macos`, `DistrictSync-macos.dmg` and `SHA256SUMS.txt` (checksums OK), and both Apps & features entries showed Publisher `myBlueprint Corp.`. Not yet installed on a real server. |
+| T6 (WinRM/SSH), T7 (window move, service accounts), T22 | Still to run | DSYNC-119 made WinRM/SSH sessions work; the lab rows are not rerun. |
+| T10–T16 | Blocked on the update feed (plan 0054 S6b/S8) | Waiting on the Azure grants. |
+
 ## Affected files
 
 | Path | Change |
