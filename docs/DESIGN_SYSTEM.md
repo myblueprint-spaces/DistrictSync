@@ -38,7 +38,11 @@ brand mark** (it signifies DistrictSync — "roster sync for SpacesEDU").
    the screen's one primary action** — principle 2 outranks this one, and an outlined border on a
    status tint measures ~1.6:1, under WCAG 2.2 SC 1.4.11's 3:1 for a component boundary (0050).
 6. **Honesty.** A band asserts only **checked** facts (e.g. "delivered" only after a confirmed
-   upload) — the trust architecture the UI was built on.
+   upload) — the trust architecture the UI was built on. A status line names what was checked and
+   when. A saved setting is not a fresh check: never show it as one. A "will happen" claim rests on
+   saved, read-back settings, never on a success seen earlier in this session. "Couldn't confirm"
+   (no answer) never reads as "Couldn't do it" (refused), and a finish line matches what was
+   actually done (skipped is not "all set").
 7. **Identification is never authentication (0038).** The launch page asks who looks after the sync
    so the district lists can be shortened. There are no accounts, nothing is unlocked, and every
    mapping ships in the exe regardless. **Banned vocabulary in any admin-facing copy, doc or release

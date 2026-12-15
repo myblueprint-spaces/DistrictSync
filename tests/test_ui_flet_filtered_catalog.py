@@ -22,7 +22,7 @@ argument that can widen a matched list, so the escape cannot silently grow back.
 The failure this rule exists to make unrepresentable is **a district disappearing on its own
 admin**. Every test below that asserts an absence is paired with a positive twin, because
 "the row was not hidden" is equally satisfied by a working rule and by a filter that never
-fired at all (see `docs/CANDIDATES.md`, 2026-07-29 vacuous-green lesson).
+fired at all (see `docs/developer/testing.md`, "Pair every absence assertion").
 """
 
 from __future__ import annotations

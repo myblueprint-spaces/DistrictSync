@@ -11,7 +11,7 @@ modules — which is exactly how brief 0037's S6 inherited FOUR stale doc quotes
 a blocker had already deleted, every one of them green the whole time.
 
 Shaped after ``tests/test_ui_flet_band_copy_parity.py`` and pinned in BOTH directions, per
-the declared-gap discipline in ``docs/CANDIDATES.md``:
+the declared-gap discipline in ``docs/developer/testing.md``:
 
 * every constant a doc is DECLARED to quote must be present in it verbatim — so renaming a
   button and not touching the docs is red;

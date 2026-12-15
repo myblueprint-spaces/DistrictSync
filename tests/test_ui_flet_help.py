@@ -138,7 +138,7 @@ def test_launch_url_is_a_coroutine_so_every_click_routes_through_open_url() -> N
     positive twin — the scheduled handler, awaited, actually launches the url.
 
     The fake page re-implements ``run_task``'s real guard on purpose. The permissive fake it
-    replaces is exactly what let the crashing form ship green (CANDIDATES: no vacuous
+    replaces is exactly what let the crashing form ship green (testing.md: no vacuous
     greens)."""
     import asyncio
     import inspect

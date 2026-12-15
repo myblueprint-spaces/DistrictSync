@@ -32,7 +32,7 @@ exists to stop hand-copying would be the same defect one level up):
 Prior art for the shape: ``tests/test_ui_flet_pin.py`` reads ``docs/FLET_1.0_CONVENTIONS.md``.
 
 Pinned in BOTH directions, per the declared-gap discipline in
-``docs/CANDIDATES.md``:
+``docs/developer/testing.md``:
 
 * every constant a doc is DECLARED to quote must be present in it verbatim — so editing
   the constant and not the doc is red;

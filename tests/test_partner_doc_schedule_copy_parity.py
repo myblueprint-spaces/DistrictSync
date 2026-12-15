@@ -9,7 +9,7 @@ is not hypothetical here: the bullet this slice replaced reproduced the PIN / mi
 it at plan 0041 S1b, and it sat there wrong for months with every gate green.
 
 Pinned in BOTH directions, per the declared-gap discipline in
-``docs/CANDIDATES.md`` and the shape of
+``docs/developer/testing.md`` and the shape of
 ``tests/test_creator_doc_copy_parity.py``:
 
 * every string a doc is DECLARED to quote must be present in it verbatim — so rewording a
