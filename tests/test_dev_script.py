@@ -163,3 +163,38 @@ def test_select_pr_is_the_gate_plus_the_mapped_tests_or_the_whole_suite(monkeypa
     monkeypatch.setattr(dev, "changed_files", lambda: ["pyproject.toml"])
     assert dev.main(["select", "pr"]) == 0
     assert capsys.readouterr().out.split() == ["tests/"]
+
+
+# --------------------------------------------------------------------------- #
+# DSYNC-142: git exports GIT_DIR (and friends) to hooks. A test that runs git  #
+# in a scratch folder under the pre-push hook then acts on the REAL repo; on   #
+# 2026-12-15 it set core.bare=true and user.name=t in the shared .git/config.  #
+# --------------------------------------------------------------------------- #
+def test_pre_push_unsets_the_repo_local_git_variables_before_the_check() -> None:
+    hook = (REPO_ROOT / ".githooks" / "pre-push").read_text(encoding="utf-8")
+    unset_at = hook.find("unset $(git rev-parse --local-env-vars)")
+    assert unset_at != -1, "pre-push must unset git's repo-local variables before running tests"
+    assert unset_at < hook.find("scripts/dev.py check-full")
+
+
+def test_dev_strips_the_repo_local_git_variables_from_its_checks() -> None:
+    env = dev.check_env({"GIT_DIR": "/elsewhere/.git", "GIT_INDEX_FILE": "i", "PATH": "p", "GIT_EDITOR": "true"})
+    assert "GIT_DIR" not in env and "GIT_INDEX_FILE" not in env
+    # Twin: everything else passes through untouched, including git settings that are not repo-local.
+    assert env["PATH"] == "p" and env["GIT_EDITOR"] == "true"
+
+
+def test_the_suite_drops_GIT_DIR_at_import_however_it_is_started() -> None:
+    """DSYNC-142: the conftest scrub is what protects a bare `pytest` run from inside a hook."""
+    import os
+    import subprocess
+    import sys
+
+    probe = "import os, tests.conftest; print('GIT_DIR' in os.environ, 'PATH' in os.environ)"
+    env = {**os.environ, "GIT_DIR": str(REPO_ROOT / "no-such-repo" / ".git")}
+    proc = subprocess.run(
+        [sys.executable, "-c", probe], cwd=REPO_ROOT, env=env, capture_output=True, text=True, check=False
+    )
+    assert proc.returncode == 0, proc.stderr
+    # GIT_DIR gone; its twin PATH (not repo-local) kept.
+    assert proc.stdout.split() == ["False", "True"]

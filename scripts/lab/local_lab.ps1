@@ -205,7 +205,8 @@ function Get-LabVmUsage([string]$name) {
     $dir = Join-Path $LabDir $name
     if (-not (Test-Path (Get-Vmx $name))) { return "$name : not built" }
     $files = @(Get-ChildItem $dir -File -Recurse)
-    $gb = { param($f) [math]::Round((($f | Measure-Object Length -Sum).Sum) / 1GB, 1) }
+    # Summed by hand: under StrictMode, Measure-Object over NO files has no Sum property (DSYNC-140: no .vmem left).
+    $gb = { param($f) $total = 0; foreach ($x in @($f)) { $total += $x.Length }; [math]::Round($total / 1GB, 1) }
     $snaps = @((Invoke-Vmrun @('listSnapshots', (Get-Vmx $name))) | Select-Object -Skip 1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
     $vmem = @($files | Where-Object Extension -eq '.vmem')
     $state = if (Test-LabVmRunning $name) { 'running' } else { 'stopped' }

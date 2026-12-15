@@ -41,6 +41,8 @@ It installs the development tools (`requirements-dev.txt`) and runs `git config 
 
 How `make check` picks tests: a changed `tests/test_*.py` runs itself; a changed `.py` module under `src/` or `tests/` runs every test file that imports it; any changed file also runs the test files that name it by path or file name. A change under `src/`, `config/` or `tests/` also runs the gate (contract, config and golden-snapshot tests). When a change can reach tests `check` cannot pick (`tests/conftest.py`, `tests/_pins.py`, `pyproject.toml`, a requirements file, or a `src/`/`tests/` file no test names), it prints a NOTE: run `check-full` before you push.
 
+**Git's own variables are dropped first.** Git exports `GIT_DIR` and friends to hooks; a test that runs `git init` in a scratch folder would otherwise act on this repository. The hook unsets them (`git rev-parse --local-env-vars`), `scripts/dev.py` strips them from every check it runs, and `tests/conftest.py` drops them at import, so the suite is safe however it is started (DSYNC-142: a hook run once set `core.bare=true` and `user.name=t` in the shared `.git/config`). A test that runs git in a scratch repo still passes an environment without them, as `test_check_no_emails._init_scratch_repo` does.
+
 The pre-push hook checks your **working tree**, not exactly the commits you push; it warns when you have uncommitted changes. Commit or stash them first for an exact result. See what it picks with `python scripts/dev.py select changed`.
 
 If `pytest-xdist` is installed, both checks spread the tests across CPU cores (`-n auto`).
