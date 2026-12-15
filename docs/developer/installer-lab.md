@@ -32,8 +32,8 @@ run number); from DSYNC-113 they are `0.0.(R-1)`/`0.0.R`, the version stamped in
 an old-scheme MSI must uninstall it (`msiexec /x`), or revert to the `clean` snapshot, before a new-scheme MSI is
 used: `0.0.R` is lower than `0.R.x`, so over an old install the new one looks like a downgrade.
 
-**Capacity.** RAM is the limit: a Server Core VM needs 2 GB, a Desktop Experience VM 4 GB. A domain pair (DC 2 GB + member
-4 GB) fits while other heavy apps are closed; a third VM (Server Core member) runs only with the Desktop member stopped.
+**Capacity.** RAM is the limit: a Server Core VM gets 2 GB, the Desktop Experience VM 3 GB. Run **one VM at a time** and
+stop it when the row is recorded (owner 2026-12-15); only the domain rows need two at once (the DC and one member).
 Disk: each VM has a 32 GB thin disk (the Server 2022 minimum; owner 2026-11-26), so the three can never pass 96 GB together.
 Expected real use is about 12 GB per Core VM and 22 GB for Desktop, about 46 GB for all three plus the ISO; `-Action check`
 prints both.

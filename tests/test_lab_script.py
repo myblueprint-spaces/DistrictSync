@@ -9,9 +9,9 @@ LOCAL = (Path(__file__).resolve().parent.parent / "scripts" / "lab" / "local_lab
 
 
 def test_the_local_lab_is_three_small_vms_from_one_evaluation_iso():
-    """The sizes the owner was told (docs/developer/installer-lab.md): 2/4/2 GB, 32 GB thin each (the Server 2022
+    """The sizes the owner was told (docs/developer/installer-lab.md): 2/3/2 GB (owner 2026-12-15: keep the lab light, one VM at a time), 32 GB thin each (the Server 2022
     minimum, owner 2026-11-26: keep the disks small), 2 vCPU each."""
-    for name, memory in (("lab-dc", 2048), ("lab-desktop", 4096), ("lab-core", 2048)):
+    for name, memory in (("lab-dc", 2048), ("lab-desktop", 3072), ("lab-core", 2048)):
         assert re.search(
             rf"'{name}'\s*=\s*@\{{ Image = \d; MemoryMB = {memory}; DiskGB = 32; Cpus = 2; UsedGB = \d+; Vnc = 597\d \}}",
             LOCAL,

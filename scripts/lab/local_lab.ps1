@@ -6,7 +6,7 @@
   Three throwaway Windows Server 2022 evaluation VMs, built unattended from the one evaluation ISO:
 
     lab-dc       Server Core, 2 vCPU, 2 GB, 32 GB thin   domain controller (gMSA and domain-account rows only)
-    lab-desktop  Desktop Experience, 2 vCPU, 4 GB, 32 GB thin most matrix rows: workgroup first, domain member later
+    lab-desktop  Desktop Experience, 2 vCPU, 3 GB, 32 GB thin most matrix rows: workgroup first, domain member later
     lab-core     Server Core, 2 vCPU, 2 GB, 32 GB thin     headless and Server Core rows
 
   What the owner does by hand (docs/developer/installer-lab.md): install VMware Workstation Pro, turn on Windows
@@ -48,7 +48,7 @@ $Vms = [ordered]@{
     # ceiling, not a reservation. UsedGB is the expected real use after install, Tools and a snapshot or two.
     # Vnc: the VM's console on 127.0.0.1 only, for C:\Lab\tools\vnc.py (screenshots, keys; SECRET:file for the password).
     'lab-dc'      = @{ Image = 1; MemoryMB = 2048; DiskGB = 32; Cpus = 2; UsedGB = 12; Vnc = 5971 }   # index 1: Standard, Server Core
-    'lab-desktop' = @{ Image = 2; MemoryMB = 4096; DiskGB = 32; Cpus = 2; UsedGB = 22; Vnc = 5972 }   # index 2: Standard, Desktop Experience
+    'lab-desktop' = @{ Image = 2; MemoryMB = 3072; DiskGB = 32; Cpus = 2; UsedGB = 22; Vnc = 5972 }   # index 2: Standard, Desktop Experience
     'lab-core'    = @{ Image = 1; MemoryMB = 2048; DiskGB = 32; Cpus = 2; UsedGB = 12; Vnc = 5973 }
 }
 $Domain = 'lab.dsync.test'
@@ -121,9 +121,10 @@ function Test-LabHost {
         $missing += 'evaluation ISO'
     }
     $ramGb = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
-    $needRam = [math]::Ceiling((($Vms.Values | ForEach-Object { $_.MemoryMB }) | Measure-Object -Sum).Sum / 1024) + 4
-    if ($ramGb -ge $needRam) { Say "ok      $ramGb GB memory (all three VMs at once need about $needRam GB)" }
-    else { Say "WARN    $ramGb GB memory: run the VMs one or two at a time (all three need about $needRam GB)" }
+    # One VM at a time (owner 2026-12-15: keep the lab light); only -Action domain runs two (lab-dc and one member).
+    $needRam = [math]::Ceiling(($Vms['lab-dc'].MemoryMB + $Vms['lab-desktop'].MemoryMB) / 1024) + 4
+    if ($ramGb -ge $needRam) { Say "ok      $ramGb GB memory (run one VM at a time; the domain step's two need about $needRam GB)" }
+    else { Say "WARN    $ramGb GB memory: less than the domain step's two VMs need (about $needRam GB)" }
     $root = [IO.Path]::GetPathRoot($LabDir)
     $freeGb = [math]::Round((Get-PSDrive -Name $root.Substring(0, 1)).Free / 1GB)
     $needDisk = (($Vms.Values | ForEach-Object { $_.DiskGB }) | Measure-Object -Sum).Sum
@@ -502,6 +503,8 @@ switch ($Action) {
             # Stopped first, so the snapshot's vmx is what is edited (the VNC lines) and a memory snapshot resumes with them.
             if (Test-LabVmRunning $t) { Invoke-Vmrun @('stop', (Get-Vmx $t), 'hard') | Out-Null }   # its state is discarded anyway
             Invoke-Vmrun @('revertToSnapshot', (Get-Vmx $t), $Snapshot) | Out-Null
+            # Workstation 26 leaves a reverted VM off, even for a snapshot taken running; if one ever resumes, stop it.
+            if (Test-LabVmRunning $t) { Invoke-Vmrun @('stop', (Get-Vmx $t), 'hard') | Out-Null }
             Set-LabVnc $t
             Say "$t reverted to '$Snapshot' (stopped; -Action start boots it)"
         }
@@ -510,6 +513,7 @@ switch ($Action) {
     'copy-in' {
         if (-not $Vm -or -not $HostPath -or -not $GuestPath) { throw '-Vm, -HostPath and -GuestPath are required' }
         # CopyFileFromHostToGuest does not create the folder: make it first (a fresh revert has no C:\lab).
+        if ($GuestPath -notmatch '^[A-Za-z]:\\') { throw '-GuestPath must be a full guest path, such as C:\lab\msi-n.msi' }
         $parent = (Split-Path -Parent $GuestPath).Replace("'", "''")
         Invoke-Guest $Vm "New-Item -ItemType Directory -Force -Path '$parent' | Out-Null; 'folder ok'" 'folder ok' | Out-Null
         Invoke-Vmrun @('-gu', 'Administrator', '-gp', (Get-LabSecret), 'CopyFileFromHostToGuest', (Get-Vmx $Vm), (Resolve-Path $HostPath).Path, $GuestPath) | Out-Null
