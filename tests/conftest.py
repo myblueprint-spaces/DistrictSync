@@ -30,6 +30,25 @@ from keyring.backend import KeyringBackend
 from src.etl.transformer import DataTransformer
 from src.utils.paths import _DATA_DIR_ENV_VAR, _platform_data_dir, reset_data_dir_pin
 
+
+def _drop_repo_local_git_variables() -> None:
+    """Remove git's repo-local variables (``GIT_DIR`` and friends) for the whole run.
+
+    Git exports them to hooks; a test that runs ``git init`` in a tmp folder would then act
+    on the REAL repository (DSYNC-142 set ``core.bare=true`` and ``user.name=t`` in the
+    shared ``.git/config``). Done at import, before any test or xdist worker starts.
+    """
+    import subprocess
+
+    local = subprocess.run(  # noqa: S603,S607 - fixed argv, no shell
+        ["git", "rev-parse", "--local-env-vars"], capture_output=True, text=True, check=True
+    ).stdout.split()
+    for name in local:
+        os.environ.pop(name, None)
+
+
+_drop_repo_local_git_variables()
+
 # ---------------------------------------------------------------------------
 # The standalone CI smoke script, loaded ONCE by path and registered in
 # sys.modules so any test module can plainly ``import ci_flet_pack_smoke``.

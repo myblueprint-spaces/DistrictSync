@@ -37,5 +37,9 @@ fi
 if [ -n "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]; then
     echo "pre-push: WARNING: you have uncommitted changes; the check below includes them, the push does not." >&2
 fi
+# Git exports GIT_DIR (and friends) to hooks. Left set, a test that runs `git init` in a
+# scratch folder would re-initialise THIS repository (DSYNC-142: core.bare=true, user t).
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
 echo "pre-push: running the full local check (several minutes). Emergency skip: DISTRICTSYNC_SKIP_PREPUSH=1" >&2
 cd "$root" && "$PY" scripts/dev.py check-full
