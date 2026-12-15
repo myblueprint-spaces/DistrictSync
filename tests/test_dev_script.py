@@ -182,3 +182,19 @@ def test_dev_strips_the_repo_local_git_variables_from_its_checks() -> None:
     assert "GIT_DIR" not in env and "GIT_INDEX_FILE" not in env
     # Twin: everything else passes through untouched, including git settings that are not repo-local.
     assert env["PATH"] == "p" and env["GIT_EDITOR"] == "true"
+
+
+def test_the_suite_drops_GIT_DIR_at_import_however_it_is_started() -> None:
+    """DSYNC-142: the conftest scrub is what protects a bare `pytest` run from inside a hook."""
+    import os
+    import subprocess
+    import sys
+
+    probe = "import os, tests.conftest; print('GIT_DIR' in os.environ, 'PATH' in os.environ)"
+    env = {**os.environ, "GIT_DIR": str(REPO_ROOT / "no-such-repo" / ".git")}
+    proc = subprocess.run(
+        [sys.executable, "-c", probe], cwd=REPO_ROOT, env=env, capture_output=True, text=True, check=False
+    )
+    assert proc.returncode == 0, proc.stderr
+    # GIT_DIR gone; its twin PATH (not repo-local) kept.
+    assert proc.stdout.split() == ["False", "True"]
