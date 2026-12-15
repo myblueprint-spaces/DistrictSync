@@ -11,6 +11,7 @@ wired up but never actually run.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -33,13 +34,48 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 PLANTED = "j.smith@somedistrict.bc.ca"
 
 
+def _init_scratch_repo(path: Path) -> Path:
+    """``git init`` a scratch repo at *path*, isolated from any repo the run sits inside.
+
+    Under a git hook, git exports ``GIT_DIR`` (and friends): a plain ``git init`` here would
+    then re-initialise the REAL repository (DSYNC-142 set ``core.bare=true`` and
+    ``user.name=t`` in the shared ``.git/config`` that way). Strip them first.
+    """
+    for cmd in (["init", "-q"], ["config", "user.email", "t@example.com"], ["config", "user.name", "t"]):
+        subprocess.run(["git", *cmd], cwd=path, check=True, env=_scratch_git_env())
+    return path
+
+
+def _scratch_git_env() -> dict[str, str]:
+    local = subprocess.run(
+        ["git", "rev-parse", "--local-env-vars"], capture_output=True, text=True, check=True
+    ).stdout.split()
+    return {k: v for k, v in os.environ.items() if k not in local}
+
+
 @pytest.fixture
 def fake_repo(tmp_path: Path) -> Path:
     """A real (tiny) git repo, so the scanner's ``git ls-files`` walk is exercised for real."""
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
-    subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=tmp_path, check=True)
-    subprocess.run(["git", "config", "user.name", "t"], cwd=tmp_path, check=True)
-    return tmp_path
+    return _init_scratch_repo(tmp_path)
+
+
+def test_the_scratch_repo_never_touches_the_repo_named_by_GIT_DIR(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """DSYNC-142: run as the pre-push hook runs it, with GIT_DIR naming another repository."""
+    sentinel = tmp_path / "sentinel"
+    sentinel.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=sentinel, check=True, env=_scratch_git_env())
+    before = (sentinel / ".git" / "config").read_text(encoding="utf-8")
+    monkeypatch.setenv("GIT_DIR", str(sentinel / ".git"))
+
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    _init_scratch_repo(scratch)
+
+    assert (sentinel / ".git" / "config").read_text(encoding="utf-8") == before
+    # Twin: the scratch repo itself was created and configured.
+    assert "name = t" in (scratch / ".git" / "config").read_text(encoding="utf-8")
 
 
 def _add(repo: Path, rel: str, text: str) -> None:

@@ -20,6 +20,8 @@ Per-release download links and auto-generated commit notes live on the
 
 ### Fixed
 
+- **The pre-push check can no longer rewrite the repository's git settings** (DSYNC-142, developer-facing): git's
+  hook variables are dropped before any test runs, so a test's scratch `git init` stays in its own folder.
 - **The first-run setup window shows the myBlueprint icon.** On a new machine-wide install, the "Set up DistrictSync
   on this computer" window showed a generic icon on its title bar and taskbar button. It now shows the same icon
   as the main window, and so do the access and error windows (DSYNC-129).

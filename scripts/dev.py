@@ -21,11 +21,12 @@ and ``make check`` share one selector and cannot drift apart.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import shutil
 import subprocess
 import sys
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -153,9 +154,24 @@ def select_for_changes(changed: Iterable[str], tests_dir: Path = TESTS) -> tuple
     return sorted(selected), broad
 
 
+def check_env(environ: Mapping[str, str]) -> dict[str, str]:
+    """*environ* without git's repo-local variables (``git rev-parse --local-env-vars``).
+
+    Git exports ``GIT_DIR`` and friends to hooks. A check run from the pre-push hook would
+    pass them to every test, and a test that runs ``git init`` in a scratch folder would
+    then re-initialise THIS repository instead (DSYNC-142).
+    """
+    local = set(
+        subprocess.run(  # noqa: S603,S607 - fixed argv, no shell
+            ["git", "rev-parse", "--local-env-vars"], capture_output=True, text=True, check=True
+        ).stdout.split()
+    )
+    return {k: v for k, v in environ.items() if k not in local}
+
+
 def _run(label: str, cmd: Sequence[str]) -> bool:
     print(f"\n==> {label}: {' '.join(cmd)}", flush=True)
-    return subprocess.run(list(cmd), cwd=ROOT, check=False).returncode == 0  # noqa: S603
+    return subprocess.run(list(cmd), cwd=ROOT, check=False, env=check_env(os.environ)).returncode == 0  # noqa: S603
 
 
 def _have_xdist() -> bool:
