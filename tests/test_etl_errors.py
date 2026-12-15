@@ -485,6 +485,7 @@ class TestNoObservedHeaderReachesAMessageOrALog:
     def test_the_twin_the_sentinel_detector_fires_on_the_retired_message_shape(self):
         """Non-vacuity: the pre-S1 message shape (``Available: {sorted(df.columns)}``)
         over the same frame WOULD contain the sentinel, so the asserts above can fail."""
+        assert SENTINEL_PII.lower() in _pupil_frame().columns  # the sites are handed it
         retired = f"row_filter column not found. Available: {sorted(_pupil_frame().columns)}"
         assert SENTINEL_PII.lower() in retired.lower()
 

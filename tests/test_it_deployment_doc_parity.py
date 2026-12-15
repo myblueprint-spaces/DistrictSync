@@ -60,13 +60,7 @@ def test_every_flag_the_guide_shows_is_one_the_app_accepts():
     assert main_mod.TASK_PASSWORD_ENV_VAR in GUIDE.read_text(encoding="utf-8")
 
 
-def test_the_guide_states_what_is_not_live_yet():
-    """The installer is on every release since v3.31.0 (and the only Windows download since v3.32.0), the update service
-    is not live and U2's apply is not built: the guide says each, and never describes automatic installing in the present
-    tense."""
-    text = _text()
-    assert "release since v3.31.0" in text and "From v3.32.0 the MSI is the only" in text
-    assert "update checks are not live yet" in text
-    assert "until then **On** behaves like **Notify**" in text
-    assert "As designed, before installing anything DistrictSync will check" in text
-    assert "new signed versions are installed automatically" not in text
+def test_the_guide_never_says_updates_install_automatically_yet():
+    """The update service is not live: the guide must not describe automatic installing in the
+    present tense (the rest of the temporary disclaimer was unpinned in DSYNC-138)."""
+    assert "new signed versions are installed automatically" not in _text()

@@ -1162,8 +1162,12 @@ class TestClassRosteringGradesWiring:
         assert set(raw["global_config"]) == set(GlobalConfig.model_fields)
 
     def test_shipped_sd83_carries_the_key_through_to_raw_dict(self):
-        raw = load_config("sd83myedbc").to_raw_dict()
-        assert raw["global_config"]["class_rostering_grades"] == "homeroom"
+        """Positive pin on both hops: `GlobalConfig` does not forbid extras, so a typo'd
+        key would be silently dropped and SD83 would roster grades 9-12 anyway; and
+        `to_raw_dict` is what the transformer actually receives."""
+        config = load_config("sd83myedbc")
+        assert config.global_config.class_rostering_grades == "homeroom"
+        assert config.to_raw_dict()["global_config"]["class_rostering_grades"] == "homeroom"
 
     def test_other_bundled_configs_do_not_set_it(self):
         """The negative half of "11 configs are byte-identical" — stated as a

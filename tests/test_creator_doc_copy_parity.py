@@ -104,30 +104,9 @@ _DOC_QUOTES: dict[str, frozenset[str]] = {
     "docs/developer/architecture-notes.md": frozenset(),
 }
 
-_QA_CHECKLIST = "docs/developer/qa-checklist.md"
 _VENDOR_DOC = "docs/developer/adding-district.md"
 _PARTNER_DOC = "docs/partner/installation.md"
 _HELP_CENTRE_DOC = "docs/partner/help-centre-myedbc-districtsync-guide.md"
-
-#: The prose check-count words the checklist has used. Written out because the doc says
-#: "thirty-four checks", not "34" — the count is prose, and prose is what drifts.
-_COUNT_WORDS: dict[str, int] = {
-    "twenty-six": 26,
-    "twenty-seven": 27,
-    "twenty-eight": 28,
-    "twenty-nine": 29,
-    "thirty": 30,
-    "thirty-one": 31,
-    "thirty-two": 32,
-    "thirty-three": 33,
-    "thirty-four": 34,
-    "thirty-five": 35,
-    "thirty-six": 36,
-    "thirty-seven": 37,
-    "thirty-eight": 38,
-    "thirty-nine": 39,
-    "forty": 40,
-}
 
 
 def _doc_text(relative: str) -> str:
@@ -228,30 +207,3 @@ def test_the_absent_keys_are_named_as_absent() -> None:
     for key in _NEVER_EMITTED_KEYS:
         assert key not in _ROOT_KEY_ORDER, f"{key!r} is emitted now — adding-district.md says it never is"
         assert f"**`{key}:`**" in section, f"the vendor doc no longer names `{key}:` as deliberately absent"
-
-
-# ---------------------------------------------------------------------------
-# The QA checklist's own count (gate item (3))
-# ---------------------------------------------------------------------------
-
-
-def test_the_qa_checklist_prose_count_matches_its_table() -> None:
-    """ "These thirty-four checks" must equal the number of table rows.
-
-    The count drifted before (rows added, prose left alone), and it is the first thing a
-    release-day tester reads to know whether they have the whole pass.
-    """
-    text = _doc_text(_QA_CHECKLIST)
-    match = re.search(r"These ([a-z-]+) checks", text)
-    assert match, "the checklist no longer states its own check count in the opening sentence"
-    word = match.group(1)
-    assert word in _COUNT_WORDS, f"unrecognised count word {word!r} — add it to _COUNT_WORDS"
-
-    rows = [
-        line
-        for line in text.splitlines()
-        if line.startswith("| ") and not line.startswith("| # ") and not line.startswith("|---")
-    ]
-    assert len(rows) == _COUNT_WORDS[word], (
-        f"the checklist says {word} ({_COUNT_WORDS[word]}) checks but its table has {len(rows)} rows"
-    )

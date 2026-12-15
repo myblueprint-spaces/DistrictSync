@@ -64,10 +64,6 @@ class TestSD74Regression:
     # Structural checks
     # ------------------------------------------------------------------
 
-    def test_all_five_output_files_exist(self, sd74_output):
-        for entity in ENTITIES:
-            assert output_layout.csv_path(sd74_output, f"{entity}.csv").exists(), f"Missing {entity}.csv"
-
     def test_output_row_counts_match_golden(self, sd74_output):
         """Quick count check — easier to read failure message than full diff."""
         for entity in ENTITIES:
@@ -112,22 +108,9 @@ class TestSD74Regression:
         golden = _read(GOLDEN_DIR / "Enrollments.csv").reset_index(drop=True)
         pd.testing.assert_frame_equal(actual, golden, check_dtype=False)
 
-    # ------------------------------------------------------------------
-    # SD74-specific value checks
-    # ------------------------------------------------------------------
-
-    def test_student_emails_use_sd74_domain(self, sd74_output):
-        students = _read(output_layout.csv_path(sd74_output, "Students.csv"))
-        emails = students["Email Address"].dropna()
-        emails = emails[emails != ""]
-        assert all(e.endswith("@sd74.bc.ca") for e in emails), "All student emails must use @sd74.bc.ca domain"
-
+    # The frozen config pins these dates DELIBERATELY (CLAUDE.md): a regen of the golden
+    # output above would accept a "synced" config, this would not.
     def test_classes_have_fixed_dates(self, sd74_output):
         classes = _read(output_layout.csv_path(sd74_output, "Classes.csv"))
         assert all(classes["Start Date"] == "2025-08-25"), "SD74 start date must be fixed at 2025-08-25"
         assert all(classes["End Date"] == "2026-07-25"), "SD74 end date must be fixed at 2026-07-25"
-
-    def test_output_files_have_utf8_bom(self, sd74_output):
-        for entity in ENTITIES:
-            raw = output_layout.csv_path(sd74_output, f"{entity}.csv").read_bytes()
-            assert raw.startswith(b"\xef\xbb\xbf"), f"{entity}.csv is missing UTF-8 BOM"

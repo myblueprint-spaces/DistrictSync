@@ -215,11 +215,6 @@ class TestSD83DeclaresTheClassRosteringMinor:
         assert raw["version"] == "1.12"
         assert _parse_version(raw["version"], Path("sd83myedbc_mapping.yaml")) == (1, 12)
 
-    def test_sd83_opts_into_class_rostering_grades(self):
-        """Positive pin: `GlobalConfig` does not forbid extras, so a typo'd key
-        would be silently dropped and SD83 would roster grades 9-12 anyway."""
-        assert load_config("sd83myedbc").global_config.class_rostering_grades == "homeroom"
-
     def test_sd83_staff_row_filters_and_role_transform_survive_to_raw_dict(self):
         """`EntityConfig` does not forbid extras either, so a typo'd `row_filters`
         (or a Role spec the validator classified as something else) would be

@@ -99,18 +99,23 @@ class TestDataLoader:
     def test_studentattendance_written_without_bom(self, tmp_path):
         """StudentAttendance.csv must be plain UTF-8 (no BOM): SpacesEDU's strict
         attendance parser treats a BOM as part of the case-sensitive first header
-        and rejects the file. Other entities keep the utf-8-sig BOM for Excel."""
+        and rejects the file. Other entities (any name, not just the five rostering
+        ones) keep the utf-8-sig BOM for Excel, with non-ASCII values intact."""
         loader = DataLoader(str(tmp_path))
         df = pd.DataFrame({"School Number": ["123"]})
 
         loader.save_to_csv(df, "StudentAttendance", ["School Number"])
         loader.save_to_csv(df, "Students", ["School Number"])
+        loader.save_to_csv(pd.DataFrame({"Name": ["René"]}), "Test", ["Name"])
 
         attendance = (tmp_path / "StudentAttendance.csv").read_bytes()
         rostering = (tmp_path / "csv" / "Students.csv").read_bytes()
+        other = (tmp_path / "csv" / "Test.csv").read_bytes()
         assert not attendance.startswith(b"\xef\xbb\xbf"), "StudentAttendance.csv must have no BOM"
         assert attendance.startswith(b"School Number"), "first header must be clean (no BOM glued on)"
         assert rostering.startswith(b"\xef\xbb\xbf"), "rostering CSVs keep the BOM for Excel"
+        assert other.startswith(b"\xef\xbb\xbf"), "an entity outside the rostering five keeps the BOM too"
+        assert "René" in other.decode("utf-8-sig")
 
     def test_csv_encoding_rule(self):
         # Single source of truth for per-entity encoding (used by the loader AND
@@ -157,14 +162,6 @@ class TestDataLoader:
         df = pd.DataFrame({"Name": ["Alice"], "Grade": ["05"]})
         with pytest.raises(ValueError, match="columns missing.*Email"):
             DataLoader.select_ordered(df, ["Name", "Grade", "Email"], "Students")
-
-    def test_utf8_bom_written(self, tmp_path):
-        loader = DataLoader(str(tmp_path))
-        df = pd.DataFrame({"Name": ["René"], "Grade": ["05"]})
-        loader.save_to_csv(df, "Test", ["Name", "Grade"])
-
-        raw_bytes = (tmp_path / "csv" / "Test.csv").read_bytes()
-        assert raw_bytes.startswith(b"\xef\xbb\xbf")  # UTF-8 BOM
 
 
 class TestAtomicWriteRollback:
