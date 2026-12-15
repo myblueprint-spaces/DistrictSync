@@ -9,6 +9,8 @@ Per-release download links and auto-generated commit notes live on the
 
 ## [Unreleased]
 
+## [3.32.1] - 2026-12-15
+
 ### Added
 
 - **Golden output snapshots for every bundled config** (DSYNC-131, developer-facing): each district's CSV values are pinned in `tests/snapshots/golden/`.
