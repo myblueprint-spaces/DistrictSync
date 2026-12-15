@@ -324,6 +324,11 @@ foreach ($file in 'setup64.exe', 'setup.exe') {
         break
     }
 }
+# No Server Manager or network-discovery prompt at logon: their dialogs sit over the app's windows on the console.
+foreach ($k in 'HKLM:\SOFTWARE\Microsoft\ServerManager', 'HKLM:\SYSTEM\CurrentControlSet\Control\Network\NewNetworkWindowOff') {
+    if (-not (Test-Path $k)) { New-Item $k | Out-Null }   # never -Force: on a key that exists it wipes the values
+}
+Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\ServerManager' DoNotOpenServerManagerAtLogon 1 -Type DWord
 $svc = Get-Service VMTools -ErrorAction SilentlyContinue
 if ($svc -and $svc.Status -ne 'Running') { Start-Service VMTools }
 "VMTools: $((Get-Service VMTools -ErrorAction SilentlyContinue).Status)"
