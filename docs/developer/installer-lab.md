@@ -66,7 +66,9 @@ SpacesEDU host; (2) a local HTTPS server for a test update feed when U1/U2 are b
 .\scripts\lab\local_lab.ps1 -Action create -IsoPath C:\Lab\iso\<evaluation ISO>.iso   # all three VMs, unattended, snapshot "clean"
 .\scripts\lab\local_lab.ps1 -Action copy-in -Vm lab-desktop -HostPath .\msi-n.msi -GuestPath C:\lab\msi-n.msi
 .\scripts\lab\local_lab.ps1 -Action run -Vm lab-desktop -Command "msiexec /i C:\lab\msi-n.msi /qn /l*v C:\lab\install.log"
-.\scripts\lab\local_lab.ps1 -Action revert -Vm lab-desktop -Snapshot clean               # between rows
+.\scripts\lab\local_lab.ps1 -Action revert -Vm lab-desktop -Snapshot clean               # between rows (leaves it stopped)
+.\scripts\lab\local_lab.ps1 -Action start -Vm lab-desktop                                 # boots and waits for VMware Tools
+.\scripts\lab\local_lab.ps1 -Action status                                               # running VMs, disk per VM, snapshots
 .\scripts\lab\local_lab.ps1 -Action domain                                                # DC + members + gMSA, snapshot "domain"
 .\scripts\lab\local_lab.ps1 -Action destroy                                               # when the matrix is recorded
 ```
@@ -78,3 +80,9 @@ first-logon commands never run on Core, and an install during the specialize pas
 password is generated once into `C:\Lab\vms\lab-secret.txt` with an owner-only ACL and never printed.
 Each VM: install from the ISO, take a clean snapshot, copy the MSI in (`-Action copy-in`), run the row,
 record the result on its ticket, revert to the snapshot.
+
+Snapshots are taken **powered off** (DSYNC-139): a snapshot of a running VM also saves its RAM, 2-4 GB per snapshot,
+so a revert boots cold (a minute or two) instead of resuming. `copy-in` creates the guest folder first. Each VM's console
+is on `127.0.0.1` for `C:\Lab\tools\vnc.py` (lab-dc 5971, lab-desktop 5972, lab-core 5973); the script writes those
+vmx lines on create, start and revert, because a revert restores the vmx saved with the snapshot. Once a VM is installed,
+create detaches the Windows ISO (which can then be deleted) and deletes the answer ISO, which held the lab password.

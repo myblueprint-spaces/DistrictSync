@@ -46,9 +46,10 @@ Set-StrictMode -Version Latest
 $Vms = [ordered]@{
     # DiskGB: 32 is the Windows Server 2022 minimum (owner 2026-11-26: keep the disks small). The disk is thin: it is a
     # ceiling, not a reservation. UsedGB is the expected real use after install, Tools and a snapshot or two.
-    'lab-dc'      = @{ Image = 1; MemoryMB = 2048; DiskGB = 32; Cpus = 2; UsedGB = 12 }   # index 1: Standard, Server Core
-    'lab-desktop' = @{ Image = 2; MemoryMB = 4096; DiskGB = 32; Cpus = 2; UsedGB = 22 }   # index 2: Standard, Desktop Experience
-    'lab-core'    = @{ Image = 1; MemoryMB = 2048; DiskGB = 32; Cpus = 2; UsedGB = 12 }
+    # Vnc: the VM's console on 127.0.0.1 only, for C:\Lab\tools\vnc.py (screenshots, keys; SECRET:file for the password).
+    'lab-dc'      = @{ Image = 1; MemoryMB = 2048; DiskGB = 32; Cpus = 2; UsedGB = 12; Vnc = 5971 }   # index 1: Standard, Server Core
+    'lab-desktop' = @{ Image = 2; MemoryMB = 4096; DiskGB = 32; Cpus = 2; UsedGB = 22; Vnc = 5972 }   # index 2: Standard, Desktop Experience
+    'lab-core'    = @{ Image = 1; MemoryMB = 2048; DiskGB = 32; Cpus = 2; UsedGB = 12; Vnc = 5973 }
 }
 $Domain = 'lab.dsync.test'
 $Netbios = 'LAB'
@@ -109,8 +110,12 @@ function Test-LabHost {
         $found = @(Get-ChildItem 'C:\Lab\iso\*.iso' -ErrorAction SilentlyContinue)
         if ($found.Count -gt 0) { $iso = $found[0].FullName }
     }
+    $built = @($Vms.Keys | Where-Object { Test-Path (Get-Vmx $_) })
     if ($iso -and (Test-Path -PathType Leaf $iso)) {
         Say "ok      evaluation ISO $iso ($([math]::Round((Get-Item $iso).Length / 1GB, 1)) GB)"
+    } elseif ($built.Count -eq $Vms.Count) {
+        # Only create reads the ISO; once every VM is built it can be deleted (about 5 GB back).
+        Say 'ok      no evaluation ISO, but every lab VM is already built (only -Action create needs it)'
     } else {
         Say 'MISSING the Windows Server 2022 evaluation ISO (none at -IsoPath or in C:\Lab\iso\)'
         $missing += 'evaluation ISO'
@@ -129,7 +134,8 @@ function Test-LabHost {
     else { Say "WARN    $freeGb GB free on $root, less than the expected use ($usage)" }
     # Say writes to the output stream, so the verdict goes in a script variable, not a return value.
     $script:CheckExitCode = if ($missing.Count -eq 0) { 0 } else { 1 }
-    if ($missing.Count -eq 0) { Say 'ready: .\local_lab.ps1 -Action create -IsoPath <the ISO above>' }
+    if ($missing.Count -eq 0 -and $built.Count -eq $Vms.Count) { Say "ready: the lab is built ($($built -join ', ')); -Action status shows what each VM holds" }
+    elseif ($missing.Count -eq 0) { Say 'ready: .\local_lab.ps1 -Action create -IsoPath <the ISO above>' }
     else { Say "not ready; still missing: $($missing -join ', ')" }
 }
 
@@ -158,6 +164,51 @@ function Invoke-Vmrun([string[]]$arguments) {
     $out = & $vmrun -T ws @arguments 2>&1
     if ($LASTEXITCODE -ne 0) { throw "vmrun $($arguments[0]) failed: $out" }
     return $out
+}
+
+function Test-LabVmRunning([string]$name) {
+    (Invoke-Vmrun @('list')) -match [regex]::Escape((Get-Vmx $name))
+}
+
+function Set-VmxValue([string]$name, [hashtable]$values) {
+    # Replaces (or appends) keys in a STOPPED VM's vmx: a running VM rewrites its vmx and would drop the edit.
+    if (Test-LabVmRunning $name) { throw "$name is running; stop it before its vmx is edited" }
+    $vmx = Get-Vmx $name
+    $keys = @($values.Keys)
+    $lines = @(Get-Content $vmx | Where-Object { $line = $_; -not ($keys | Where-Object { $line -match "^\s*$([regex]::Escape($_))\s*=" }) })
+    $lines += $keys | Sort-Object | ForEach-Object { "$_ = `"$($values[$_])`"" }
+    [IO.File]::WriteAllLines($vmx, [string[]]$lines, (New-Object Text.UTF8Encoding $false))
+}
+
+function Set-LabVnc([string]$name) {
+    # The console for vnc.py. Written by the script, not by hand: a revert restores the vmx saved with the snapshot, so
+    # lines added after it are gone; every start and revert puts them back (127.0.0.1 only, one port per VM).
+    Set-VmxValue $name @{ 'RemoteDisplay.vnc.enabled' = 'TRUE'; 'RemoteDisplay.vnc.port' = $Vms[$name].Vnc; 'RemoteDisplay.vnc.ip' = '127.0.0.1' }
+}
+
+function Stop-LabVm([string]$name) {
+    if (Test-LabVmRunning $name) { Invoke-Vmrun @('stop', (Get-Vmx $name), 'soft') | Out-Null; Say "$name stopped" }
+    else { Say "$name was not running" }
+}
+
+function Save-LabSnapshot([string]$name, [string]$snap) {
+    # Snapshots are taken POWERED OFF: a running VM's snapshot also saves its memory (a .vmem as big as its RAM, 2-4 GB
+    # each, 16 GB across the lab's six). A revert then boots cold (a minute or two) instead of resuming.
+    Stop-LabVm $name
+    Invoke-Vmrun @('snapshot', (Get-Vmx $name), $snap) | Out-Null
+    Say "$name : snapshot '$snap' taken (powered off)"
+}
+
+function Get-LabVmUsage([string]$name) {
+    # status: what a VM holds on disk, its snapshots, and the memory files left by any snapshot taken running.
+    $dir = Join-Path $LabDir $name
+    if (-not (Test-Path (Get-Vmx $name))) { return "$name : not built" }
+    $files = @(Get-ChildItem $dir -File -Recurse)
+    $gb = { param($f) [math]::Round((($f | Measure-Object Length -Sum).Sum) / 1GB, 1) }
+    $snaps = @((Invoke-Vmrun @('listSnapshots', (Get-Vmx $name))) | Select-Object -Skip 1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    $vmem = @($files | Where-Object Extension -eq '.vmem')
+    $state = if (Test-LabVmRunning $name) { 'running' } else { 'stopped' }
+    "$name : $state, $(& $gb $files) GB on disk; snapshots: $($snaps -join ', '); snapshot memory files: $(& $gb $vmem) GB ($($vmem.Count))"
 }
 
 function Invoke-Guest([string]$name, [string]$script, [string]$expect = '') {
@@ -365,11 +416,17 @@ ethernet0.addressType = "generated"
 bios.bootOrder = "hdd,cdrom"
 tools.syncTime = "TRUE"
 "@ | Set-Content -Encoding UTF8 (Get-Vmx $name)
+    Set-LabVnc $name
     Invoke-Vmrun @('start', (Get-Vmx $name), 'nogui') | Out-Null
     Say "$name : installing Windows unattended (about 15-25 minutes)"
     Wait-Tools $name
-    Invoke-Vmrun @('snapshot', (Get-Vmx $name), 'clean') | Out-Null
-    Say "$name : ready, snapshot 'clean' taken"
+    Stop-LabVm $name
+    # Installed: detach the Windows ISO (so it can be deleted) and the answer ISO, which holds the lab password, and
+    # delete the latter. The Tools disc stays for Tools repairs.
+    Set-VmxValue $name @{ 'sata0:0.present' = 'FALSE'; 'sata0:1.present' = 'FALSE' }
+    Remove-Item -Force $answer
+    Save-LabSnapshot $name 'clean'
+    Say "$name : ready"
 }
 
 function Initialize-LabDomain {
@@ -416,36 +473,53 @@ New-ADUser -Name lab_user -AccountPassword `$pw -Enabled `$true
         Invoke-Guest $member "Install-WindowsFeature RSAT-AD-PowerShell | Out-Null; Install-ADServiceAccount svc_dsync -ErrorAction Stop; if (Test-ADServiceAccount svc_dsync) { 'gmsa ok' }" 'gmsa ok' | Out-Null
         Say "$member : gMSA svc_dsync installed and tested"
         Remove-GuestSecret $member
-        Invoke-Vmrun @('snapshot', (Get-Vmx $member), 'domain') | Out-Null
-        Invoke-Vmrun @('stop', (Get-Vmx $member), 'soft') | Out-Null
-        Say "$member : snapshot 'domain' taken, stopped"
+        Save-LabSnapshot $member 'domain'   # stops it before the next member starts
     }
     Remove-GuestSecret 'lab-dc'
-    Invoke-Vmrun @('snapshot', (Get-Vmx 'lab-dc'), 'domain') | Out-Null
-    Say "domain ready; snapshot 'domain' taken on lab-dc and the members"
+    Save-LabSnapshot 'lab-dc' 'domain'
+    Say "domain ready; snapshot 'domain' taken on lab-dc and the members; all stopped"
 }
 
 function Start-LabVm([string]$name) {
-    if ((Invoke-Vmrun @('list')) -notmatch [regex]::Escape((Get-Vmx $name))) { Invoke-Vmrun @('start', (Get-Vmx $name), 'nogui') | Out-Null }
+    # Waits for Tools, so a run or copy-in right after works. A powered-off snapshot boots cold: a minute or two.
+    if (-not (Test-LabVmRunning $name)) {
+        Set-LabVnc $name
+        Invoke-Vmrun @('start', (Get-Vmx $name), 'nogui') | Out-Null
+    }
     Wait-Tools $name
+    Say "$name started (console: vnc.py $($Vms[$name].Vnc))"
 }
 
 $targets = if ($Vm) { @($Vm) } else { @($Vms.Keys) }
 switch ($Action) {
     'check' { Test-LabHost; exit $script:CheckExitCode }
     'create' { foreach ($t in $targets) { New-LabVm $t } }
-    'start' { foreach ($t in $targets) { Invoke-Vmrun @('start', (Get-Vmx $t), 'nogui') | Out-Null; Say "$t started" } }
-    'stop' { foreach ($t in $targets) { Invoke-Vmrun @('stop', (Get-Vmx $t), 'soft') | Out-Null; Say "$t stopped" } }
-    'snapshot' { foreach ($t in $targets) { Invoke-Vmrun @('snapshot', (Get-Vmx $t), $Snapshot) | Out-Null; Say "$t snapshot '$Snapshot'" } }
-    'revert' { foreach ($t in $targets) { Invoke-Vmrun @('revertToSnapshot', (Get-Vmx $t), $Snapshot) | Out-Null; Say "$t reverted to '$Snapshot'" } }
+    'start' { foreach ($t in $targets) { Start-LabVm $t } }
+    'stop' { foreach ($t in $targets) { Stop-LabVm $t } }
+    'snapshot' { foreach ($t in $targets) { Save-LabSnapshot $t $Snapshot } }
+    'revert' {
+        foreach ($t in $targets) {
+            # Stopped first, so the snapshot's vmx is what is edited (the VNC lines) and a memory snapshot resumes with them.
+            if (Test-LabVmRunning $t) { Invoke-Vmrun @('stop', (Get-Vmx $t), 'hard') | Out-Null }   # its state is discarded anyway
+            Invoke-Vmrun @('revertToSnapshot', (Get-Vmx $t), $Snapshot) | Out-Null
+            Set-LabVnc $t
+            Say "$t reverted to '$Snapshot' (stopped; -Action start boots it)"
+        }
+    }
     'run' { if (-not $Vm -or -not $Command) { throw '-Vm and -Command are required' }; Invoke-Guest $Vm $Command }
     'copy-in' {
         if (-not $Vm -or -not $HostPath -or -not $GuestPath) { throw '-Vm, -HostPath and -GuestPath are required' }
+        # CopyFileFromHostToGuest does not create the folder: make it first (a fresh revert has no C:\lab).
+        $parent = (Split-Path -Parent $GuestPath).Replace("'", "''")
+        Invoke-Guest $Vm "New-Item -ItemType Directory -Force -Path '$parent' | Out-Null; 'folder ok'" 'folder ok' | Out-Null
         Invoke-Vmrun @('-gu', 'Administrator', '-gp', (Get-LabSecret), 'CopyFileFromHostToGuest', (Get-Vmx $Vm), (Resolve-Path $HostPath).Path, $GuestPath) | Out-Null
         Say "copied to $Vm : $GuestPath"
     }
     'domain' { Initialize-LabDomain }
-    'status' { Invoke-Vmrun @('list') }
+    'status' {
+        Invoke-Vmrun @('list')
+        foreach ($t in $targets) { Get-LabVmUsage $t }
+    }
     'destroy' {
         foreach ($t in $targets) {
             $vmx = Get-Vmx $t
