@@ -280,7 +280,7 @@ Rules 3 and 5 together are the honest form of "blending is a timetable-side conc
 **Positive twin — pinned by value, on the corpus that matters:**
 - **Differential over the SD74 corpus** (precedent `tests/test_pipeline_parity.py:267-277`): run `tests/snapshots/input/` twice, once with the sentinel injected. Assert exact set deltas — removed Class IDs are exactly the non-homeroom-grade + `BLENDED_` ids; `classes_on ⊂ classes_off`; every removed Class ID also removed from Enrollments; **`Students.csv` `assert_frame_equal`-identical**. Differential, so it survives 0043's golden regeneration.
 - **SD83's contract output pinned by value** in `TestDistrictQuirks`, reusing the module-scoped run at zero extra cost. Fixture grades are 3/10/12: Class IDs == exactly the grade-3 homeroom (set equality, not a count); no `MT002_`/`MT003_`; no `BLENDED_`; `Students.csv` User IDs still `{S001,S002,S003}`; `StudentCourses.csv` non-empty containing S002/S003 (the non-goal, proven).
-- **NOT** a new SD83 case in `test_pipeline_e2e_districts.py` — the 12-config sweep already runs sd83 end-to-end, and that module writes a 5-entity input set.
+- **NOT** a new SD83 end-to-end case — the config sweep (`test_contract.py`) and SD83's golden snapshot (`tests/test_golden_snapshots.py`) already run sd83 end-to-end. (`test_pipeline_e2e_districts.py` was retired in DSYNC-138.)
 
 **All three shapes exercised** (the semantics are the feature):
 - Shape 1 (`"homeroom"`): homerooms only; no subject class; no blend.
