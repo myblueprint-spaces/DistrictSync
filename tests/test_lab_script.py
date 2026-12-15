@@ -134,3 +134,10 @@ def test_the_hypervisor_check_does_not_depend_on_the_hyper_v_feature():
     body = LOCAL[LOCAL.index("function Test-LabHost") : LOCAL.index("function Initialize-LabDir")]
     assert "HypervisorPresent" in body and "Microsoft-Hyper-V" not in body
     assert "Test-Path -PathType Leaf $iso" in body
+
+
+def test_status_sums_sizes_without_measure_object():
+    """DSYNC-140: Measure-Object over no files has no Sum under StrictMode, so status failed once no .vmem was left."""
+    body = LOCAL[LOCAL.index("function Get-LabVmUsage") : LOCAL.index("function Invoke-Guest")]
+    assert "foreach ($x in @($f)) { $total += $x.Length }" in body
+    assert "| Measure-Object" not in body
