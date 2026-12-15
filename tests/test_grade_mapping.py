@@ -55,23 +55,14 @@ class TestGradeToCeds:
             ("UGRADED", "UG"),  # typo variant in mapping
             ("UG", "UG"),
             ("OTHER", "Other"),
+            # Case-insensitive: the input is upper-cased before lookup
+            ("k", "KG"),
+            ("kindergarten", "KG"),
+            ("pre-k", "PK"),
         ],
     )
     def test_known_mappings(self, input_grade, expected):
         assert DataTransformer.grade_to_ceds(input_grade) == expected
-
-    @pytest.mark.parametrize(
-        "input_grade",
-        [
-            "k",
-            "kindergarten",
-            "pre-k",  # Case insensitive
-        ],
-    )
-    def test_case_insensitive(self, input_grade):
-        """Mapping should be case-insensitive (input is uppercased before lookup)."""
-        result = DataTransformer.grade_to_ceds(input_grade)
-        assert result != "UG"  # Should find a match, not default
 
     def test_mixed_case_kg_unmapped(self):
         """'Kg' uppercases to 'KG' which IS a CEDS code, but isn't a key in the mapping.

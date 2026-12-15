@@ -42,8 +42,6 @@ python -m pytest tests/ -k "test_active_only_filter" -v
 | `test_config.py` | YAML loading, Pydantic validation, inheritance, cycle detection |
 | `test_registry.py` | Registry — correct transformer returned, DefaultTransformer fallback |
 | `test_quality_report.py` | DataQualityReport — missing fields, duplicates, orphan detection |
-| `test_pipeline_e2e.py` | Full pipeline — all 5 entities, dry-run, diff, quality flags |
-| `test_pipeline_e2e_districts.py` | SD48 + SD74 full pipeline with district-specific file naming |
 | `test_cli.py` | CLI flags — `--dry-run`, `--diff`, `--quality`, transactional write |
 | `test_benchmarks.py` | Performance benchmarks — excluded from CI, run manually |
 | `test_schema_drift_matrix.py` | The schema-drift matrix — every bundled config × source file × dropped column through the whole pipeline; deselected by default, run by CI's own `drift-matrix` job (see below) |
@@ -200,4 +198,4 @@ CI also runs the following quality gates on each push:
     The `dependency-audit` job runs `pip-audit` over the runtime deps in `requirements.txt` and is `continue-on-error`, so a finding never fails the build. Read it in the job's **Summary** tab (or the step log): "No known vulnerabilities found" means clean; otherwise each row names the package, installed version, advisory ID and the fix version to raise the pin to. Making it blocking (drop `continue-on-error`) is a separate decision; `tests/test_ci_dependency_audit.py` pins the current report-only shape.
 
 !!! note "Testing district configs with non-standard filenames"
-    When writing E2E tests for district configs that use non-standard filenames (e.g., SD40's CSV files with SD-40_ prefix), create fixture files in `tmp_path` using the exact filenames the district config expects. See `tests/test_pipeline_e2e_districts.py` for examples.
+    When writing E2E tests for district configs that use non-standard filenames (e.g., SD40's CSV files with SD-40_ prefix), create fixture files in `tmp_path` using the exact filenames the district config expects. See the builders in `tests/test_contract.py`'s `_DISTRICT_SETUP` for examples.

@@ -637,47 +637,12 @@ CI **discovers** configs (`available_configs()` over `config/mappings/`), so the
 
 ---
 
-## Step 6 — Add an E2E test
+## Step 6 — Add a contract fixture and goldens
 
-Add a test class to `tests/test_pipeline_e2e_districts.py`:
+Every bundled config runs end to end in two places, both keyed on ONE input builder:
 
-```python
-class TestSD99Pipeline:
-    """SD99 uses StaffInformation.txt instead of StaffInformationEnhanced.txt."""
-
-    @pytest.fixture
-    def sd99_input_dir(self, tmp_path):
-        # Create minimal GDE files with correct SD99 naming
-        demo_data = {
-            "Student Number": ["1001"],
-            "Legal Surname": ["Smith"],
-            "Legal Given Name": ["Alice"],
-            "Grade": ["10"],
-            "School Year": ["2025"],
-            "Enrolment Status": ["Active"],
-        }
-        pd.DataFrame(demo_data).to_csv(
-            tmp_path / "StudentDemographicInformation.txt", index=False
-        )
-
-        staff_data = {
-            "Staff ID": ["T01"],
-            "Surname": ["Jones"],
-            "Given Name": ["Bob"],
-            "Teaching Staff": ["Y"],
-            "School Number": ["99001"],
-        }
-        pd.DataFrame(staff_data).to_csv(
-            tmp_path / "StaffInformation.txt", index=False   # SD99 file name
-        )
-        # ... create remaining required files ...
-        return tmp_path
-
-    def test_sd99_pipeline_completes(self, sd99_input_dir, tmp_path):
-        output_dir = tmp_path / "output"
-        output_dir.mkdir()
-        run_pipeline("sd99myedbc", str(sd99_input_dir), str(output_dir), dry_run=True)
-```
+1. **`tests/test_contract.py`.** Write a `_create_sd99_inputs(d)` builder that writes minimal synthetic GDE files under the exact file names SD99's config expects (reuse the shared builders where the shape is standard), and add `"sd99myedbc": _create_sd99_inputs` to `_DISTRICT_SETUP`. The contract sweep then pins SD99's output file set, column order and encoding. `tests/test_golden_snapshots.py::test_every_config_has_a_contract_fixture` fails until you do.
+2. **`tests/snapshots/golden/sd99myedbc/`.** Run `python scripts/regen_golden.py --config sd99myedbc`, read the CSVs it writes, and commit them. `test_output_matches_golden[sd99myedbc]` then pins every output value.
 
 ---
 

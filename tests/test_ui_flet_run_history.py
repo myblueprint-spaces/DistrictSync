@@ -657,32 +657,8 @@ class TestPrivacyNoLeak:
                 assert "secret" not in s
 
 
-# --------------------------------------------------------------------------- #
-# banner/row AGREEMENT — the latest row never contradicts the banner           #
-# --------------------------------------------------------------------------- #
-class TestBannerRowAgreement:
-    @pytest.mark.parametrize(
-        "record",
-        [
-            _record(status="failed"),
-            _record(sftp_attempted=True, sftp_ok=False),
-            _record(timestamp=_OLD),
-            _record(data_errors={"total": 3}),
-            _record(),
-        ],
-    )
-    def test_latest_row_verdict_agrees_with_banner(self, record: dict) -> None:
-        banner = derive_history_banner([record], _CONFIGURED, now=_NOW)
-        row = to_run_row(record, prior_build=None, now=_NOW)
-        # The banner classifies the LATEST record; the row classifies the same record. They must
-        # never contradict on the fault verdict. (Stale is a WARNING on a CLEAN/HEALTHY row — the
-        # banner's time-relative axis — so a HEALTHY row under a WARNING stale banner is allowed.)
-        if row.status_verdict is Verdict.HEALTHY:
-            assert banner.verdict in (Verdict.HEALTHY, Verdict.WARNING)
-        else:
-            assert banner.verdict is row.status_verdict
-
-
+# banner/row agreement lives in test_ui_flet_home_history_parity.py (TestStrictAgreement,
+# TestTheStalenessEscape).
 # --------------------------------------------------------------------------- #
 # Home ↔ Run History AGREEMENT — the same question over the same record        #
 # --------------------------------------------------------------------------- #

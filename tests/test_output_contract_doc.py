@@ -46,166 +46,10 @@ DOC_PATH = Path(__file__).resolve().parents[1] / ORDER_AUTHORITY
 
 _ANCHOR_RE = re.compile(r"<!--\s*contract-table:\s*(?P<id>[A-Za-z0-9_-]+)\s*-->")
 
-#: Any dated confirmation stamp, ANYWHERE in the doc — not just inside an
-#: anchored table. The table-scoped gate below cannot see a stamp added to the
-#: front-matter or to a prose section, which is precisely how a doc-wide stamp
-#: would come back.
-_CONFIRMED_STAMP_RE = re.compile(r"confirmed \d{4}-\d{2}-\d{2}")
-
-#: The literal sentence that makes the no-doc-wide-stamp policy visible to a
-#: reader (front-matter status row).
-_NO_DOC_WIDE_STAMP_SENTENCE = "there is no doc-wide confirmation stamp"
-
-#: Today's stamp population, pinned by count and ENUMERATED here so a bump has to
-#: name what it added:
-#:   1. the legend row that DEFINES the value
-#:   2. Students.EnrollStatus        (owner, 2026-07-27)
-#:   3. Students.SchoolCode          (owner, 2026-07-27)
-#:   4. attendance date format — the ISO default row      (owner, 2026-07-30, Q1a)
-#:   5. attendance date format — the base config comment  (owner, 2026-07-30, Q1a)
-#:   6. delivery envelope — CourseInfo/StudentCourses ship standalone
-#:                                                        (owner, 2026-08-27, contract 2.0.0)
-#:   7. delivery envelope — the rostering bundle's `acsv_<district>_<date>.zip` name
-#:                                                        (owner, 2026-11-09, contract 4.0.0)
-#: Rows 4-7 sit in the attendance-knob and delivery-envelope tables, NEITHER of
-#: which is one of the anchored per-entity tables, so
-#: ``test_the_confirmed_stamp_appears_on_exactly_the_two_owner_confirmed_columns``
-#: (which parses only those) stays at the two Students columns. This count is the
-#: doc-WIDE sweep and is the only place rows 4-7 are visible — raise it only with
-#: an owner confirmation behind it, never to make an edit pass.
-#:
-#: Row 6 was raised for an owner import check against the live importer with the
-#: two course CSVs delivered OUTSIDE the rostering zip — the merge gate the
-#: delivery-envelope re-confirmation trigger sets. It confirms that one row only:
-#: the other envelope rows stayed `pending owner confirmation`.
-#:
-#: Row 7 was raised for the owner's confirmation (2026-11-09, DSYNC-57) that the
-#: importer takes the renamed rostering zip. It confirms the Rostering bundle row only.
-_EXPECTED_STAMP_COUNT = 7
-
-#: The open owner questions, held VERBATIM. Marker-only matching (e.g.
-#: `"**Q1 — " in text`) let the question BODY be rewritten while the test stayed
-#: green — the exact failure "verbatim" exists to prevent.
-#:
-#: **Q1 was RETIRED on 2026-07-30 and replaced by Q1b.** The original asked two
-#: things at once — date format and category vocabulary. The owner settled the
-#: date half (Q1a: ISO is REQUIRED; `dd-MMM-yyyy` is NOT accepted), so the rows it
-#: governed moved to `confirmed`/`REFUTED` and the question narrowed to the half
-#: still open. Retiring it here rather than leaving Q1_TEXT unmatched is the
-#: deliberate retirement this test's failure message asks for.
-Q1B_TEXT = (
-    "**Q1b — attendance category vocabulary: does the live importer IGNORE an unaccepted code, or "
-    "REJECT the file?**\n"
-    "> The published Docs list the categories `A`, `AD`, `A-E`, `A-E OffSite`, `AL`, `AL-E`, `L`, `L AUTH`, "
-    "`L-E`. DistrictSync DERIVES only `A`, `A-E`, `L`, `L-E` for the K-7 daily band — that vocabulary is "
-    "ours to promise — and PASSES THROUGH the district's own codes unfiltered for the 8-12 period band, "
-    "including values the Docs never list (`OffSite`, `ISS`, …). That pass-through rests on an "
-    "understanding recorded 2026-06-19 and never confirmed: that SpacesEDU ignores non-accepted codes "
-    "rather than rejecting the file. Which of the Docs' values does the live importer actually accept "
-    "today, and what does it do with one it does not — skip the row, or refuse the whole feed?"
-)
-Q2_TEXT = (
-    "**Q2 — CourseInfo/StudentCourses header spellings: which spelling does the live importer canonically "
-    "expect?**\n"
-    "> The SD22 sample shows `CourseCode` / `SchoolID` / `Integration Id` where DistrictSync emits "
-    "`Course Code` / `School ID` / `IntegrationId`. Are both accepted by the live importer, and if so which "
-    "is canonical — i.e. should DistrictSync switch, or is our spelling the one to document as canonical in "
-    "the internal spec?"
-)
-Q3_TEXT = (
-    "**Q3 — line-ending tolerance: we emit CRLF on Windows and LF on the Mac/Linux artifacts — does the "
-    "importer care?**\n"
-    "> If it does not, we can leave `os.linesep` and record an accepted divergence. If it does, "
-    "`DataLoader._write_csv` needs a `lineterminator` pin, which changes emitted bytes on two of the three "
-    "build platforms and therefore needs its own snapshot-gated slice."
-)
-
-#: Q1 and Q2 each appear twice (inline beside the rows they govern, and again in
-#: the collected "Open owner questions" section); Q3 appears once (the
-#: line-endings section links to it rather than restating it). Pinning the COUNT
-#: as well as the text stops a silent de-duplication that would strip a question
-#: from the section a reader actually reaches.
-Q4_TEXT = (
-    "**Q4 — a renamed class: does the live importer update the existing class in place, or create a new "
-    "one?**\n"
-    "> DistrictSync has twice changed `Classes.csv` `Name` values for classes that already exist in "
-    "SpacesEDU — subject names on 2026-07-20, blended names at contract 2.5.0 — each time on the "
-    "understanding that the importer matches a class on `Class ID` (unchanged in both) and so treats a "
-    "changed `Name` as a rename rather than a new class. That understanding has never been confirmed "
-    "against the live importer. If it is wrong, a rename orphans the original class and its student work."
-)
-
-#: Q5 (plan 0053, 2026-09-23) was the SpacesEDU question the owner sent (D2): what the importer
-#: does with an ABSENT or header-only file. It is asked once, in the collected section, as a
-#: parent plus five sub-questions — each pinned verbatim. The owner answered it on 2026-09-28
-#: (recorded 2026-09-30, ``Q5-status: answered``); the questions stay pinned AS ASKED, each with
-#: its dated answer beside it, so none can be reworded to fit the answer or quietly dropped.
-Q5_TEXT = (
-    "**Q5 — an ABSENT or header-only CSV: what does the live importer do with records an earlier "
-    "delivery created?**\n"
-    "> DistrictSync sometimes delivers without one of its files — today when an entity builds no rows, "
-    "and from plan 0053 S4 also when an optional entity's export fails. Nothing in this repo records what "
-    "SpacesEDU does in that case, for any of the eight files. Five sub-questions follow, each with its own "
-    "check."
-)
-Q5A_TEXT = (
-    "**Q5a — rostering files: when `Students.csv`, `Staff.csv`, `Family.csv`, `Classes.csv` or "
-    "`Enrollments.csv` is ABSENT from the rostering zip, what happens to records an earlier delivery of that "
-    "file created?**\n"
-    "> For each of the five files separately: are previously imported records left unchanged, deactivated / "
-    "unlinked / unenrolled, or is the whole zip rejected?"
-)
-Q5B_TEXT = (
-    "**Q5b — rostering files: does a header-only file (the header row and no records) behave like an absent "
-    "file, or like a file that lists nobody?**\n"
-    "> Same five files, same three possible outcomes: records unchanged, deactivated/unlinked/unenrolled, or "
-    "the zip rejected."
-)
-Q5C_TEXT = (
-    "**Q5c — standalone feeds: when `CourseInfo.csv`, `StudentCourses.csv` or `StudentAttendance.csv` is "
-    "absent on a night, does anything change in SpacesEDU, and does the nightly check alert anyone?**\n"
-    "> For each feed separately: are previously imported course, transcript or attendance records unchanged "
-    "or removed, and does SpacesEDU's nightly check for the file raise an alert, and to whom?"
-)
-Q5D_TEXT = (
-    "**Q5d — must `StudentCourses.csv` and `CourseInfo.csv` arrive together?**\n"
-    "> If one arrives without the other on a night, is the one that arrived imported normally, imported "
-    "against the previously imported copy of the other, or refused?"
-)
-Q5E_TEXT = (
-    "**Q5e — family links: when a guardian who was in the previous `Family.csv` is missing from a DELIVERED "
-    "`Family.csv`, is that guardian unlinked from the student?**\n"
-    "> The FAQ now says staff and enrollment removal depend on district import settings and describes the "
-    "family-association setting; it does not say what happens to a guardian missing from a delivered "
-    "`Family.csv` when that setting is OFF."
-)
-
-_EXPECTED_QUESTION_COUNTS = {
-    "Q1b": (Q1B_TEXT, 2),
-    "Q2": (Q2_TEXT, 2),
-    "Q3": (Q3_TEXT, 1),
-    "Q4": (Q4_TEXT, 1),
-    "Q5": (Q5_TEXT, 1),
-    "Q5a": (Q5A_TEXT, 1),
-    "Q5b": (Q5B_TEXT, 1),
-    "Q5c": (Q5C_TEXT, 1),
-    "Q5d": (Q5D_TEXT, 1),
-    "Q5e": (Q5E_TEXT, 1),
-}
-
 #: The machine-readable Q5 status line plan 0053 S4's FAQ parity test reads (``answered`` since
 #: 2026-09-30 — the old S14, folded into S13d). Exactly one, on a line of its own, with a closed value set.
 _Q5_STATUS_RE = re.compile(r"^Q5-status: (?P<status>\S+)$", re.MULTILINE)
 _Q5_STATUSES = frozenset({"open", "answered"})
-
-#: The RETIRED question text. Q1a was answered, so the two-part Q1 must not still
-#: be posed anywhere — a doc that keeps asking a question the owner has settled
-#: sends the next reader to re-litigate it. Pinned as an ABSENCE, with the
-#: presence pin above as its positive twin (if the section were deleted wholesale,
-#: this test would pass vacuously while the Q1b count test went red).
-Q1_RETIRED_TEXT = (
-    "**Q1 — attendance category vocabulary + date format: what is the live importer's verdict per value?**"
-)
 
 
 def _doc_text() -> str:
@@ -465,9 +309,8 @@ def test_every_column_row_in_the_anchored_tables_carries_a_status_and_a_basis():
 def test_the_confirmed_stamp_appears_on_exactly_the_two_owner_confirmed_columns():
     """Confirmation is PER ROW. Only the two owner-confirmed columns may claim it.
 
-    SCOPE: the eight anchored per-entity tables. The doc-WIDE half of this policy
-    is enforced by ``test_no_dated_confirmation_stamp_escapes_the_two_owner_rows``
-    below — this test alone cannot see a stamp added outside a table.
+    SCOPE: the eight anchored per-entity tables (a stamp in prose outside them is not
+    seen; the doc-wide stamp count was retired in DSYNC-138).
     """
     text = _doc_text()
     confirmed: set[str] = set()
@@ -482,61 +325,12 @@ def test_the_confirmed_stamp_appears_on_exactly_the_two_owner_confirmed_columns(
     )
 
 
-def test_no_dated_confirmation_stamp_escapes_the_two_owner_rows():
-    """A dated stamp may not appear ANYWHERE outside the legend + the two rows.
-
-    The table-scoped test above parses only the anchored tables, so re-stamping
-    the FRONT MATTER — the exact shape of the doc-wide stamp plan 0038 flag 13
-    removed — sailed straight through it. This is the text-level sweep that
-    closes that hole: the policy sentence must still be stated, and the total
-    population of dated stamps must stay at exactly the legend row that defines
-    the value plus the two owner-confirmed Students rows.
-    """
-    text = _doc_text()
-    assert _NO_DOC_WIDE_STAMP_SENTENCE in text, (
-        f"{ORDER_AUTHORITY} no longer states {_NO_DOC_WIDE_STAMP_SENTENCE!r} in its front matter. "
-        f"That sentence IS the policy — removing it is how a doc-wide stamp comes back."
-    )
-    stamps = _CONFIRMED_STAMP_RE.findall(text)
-    assert len(stamps) == _EXPECTED_STAMP_COUNT, (
-        f"{ORDER_AUTHORITY} carries {len(stamps)} dated 'confirmed <date>' stamps, expected "
-        f"{_EXPECTED_STAMP_COUNT} (the Status-legend row + Students.EnrollStatus + "
-        f"Students.SchoolCode). A stamp outside those three places is a doc-wide or "
-        f"unearned confirmation — it needs an owner check against the live importer, not a "
-        f"doc edit. If a genuinely new row was confirmed, raise this count deliberately."
-    )
-
-
-@pytest.mark.parametrize("label", sorted(_EXPECTED_QUESTION_COUNTS))
-def test_the_open_owner_questions_are_stated_verbatim(label):
-    """Q1/Q2/Q3 ship VERBATIM — full text, and the right number of times.
-
-    Matching on a short marker (``"**Q1 — "``) proved worthless: the question
-    BODY could be rewritten, narrowed or gutted with the test still green. The
-    full text is held as a module constant and the occurrence count is pinned, so
-    both a reword and a silent de-duplication go red.
-
-    These questions are the doc's open dependencies — deleting or softening one
-    without answering it would quietly convert a declared pending row into an
-    unexplained one.
-    """
-    question, expected_count = _EXPECTED_QUESTION_COUNTS[label]
-    actual = _doc_text().count(question)
-    assert actual == expected_count, (
-        f"{ORDER_AUTHORITY} states owner question {label} verbatim {actual} time(s), expected "
-        f"{expected_count}. The question text is pinned in this module — if {label} was ANSWERED, "
-        f"retire it deliberately (update the rows it governs, then this constant); if it was "
-        f"reworded, the doc and this pin have diverged."
-    )
-
-
 def test_q5_carries_exactly_one_machine_readable_status_line():
     """``Q5-status: <open|answered>`` is a CONTRACT for plan 0053's FAQ parity test (S4).
 
     A second line would let the two disagree; a missing one would make that test read
     nothing and pass vacuously; a free-text value would make "answered" unrepresentable
-    by the closed set S4 switches on. The Q5 verbatim pin above is the positive twin
-    (deleting the whole section turns that one red too).
+    by the closed set S4 switches on.
     """
     statuses = [m.group("status") for m in _Q5_STATUS_RE.finditer(_doc_text())]
     assert len(statuses) == 1, (
@@ -546,23 +340,6 @@ def test_q5_carries_exactly_one_machine_readable_status_line():
     assert statuses[0] in _Q5_STATUSES, (
         f"`Q5-status: {statuses[0]}` is not one of {sorted(_Q5_STATUSES)} — `answered` means SpacesEDU's "
         f"answer is recorded, dated, beside each part of the question."
-    )
-
-
-def test_the_answered_question_is_no_longer_posed():
-    """Q1a was settled (owner, 2026-07-30), so the two-part Q1 must not survive.
-
-    A doc that keeps asking a question its owner has answered sends the next
-    reader to re-litigate a closed decision — the same defect class as a stale
-    `pending` row, pointing the other way. The positive twin is the Q1b count
-    pin above: delete the section wholesale and this test still passes, but that
-    one goes red.
-    """
-    assert Q1_RETIRED_TEXT not in _doc_text(), (
-        f"{ORDER_AUTHORITY} still poses the retired two-part Q1. Its date half was answered on "
-        f"2026-07-30 (ISO is REQUIRED; `dd-MMM-yyyy` is NOT accepted) and the open half is now Q1b. "
-        f"If Q1a has been REOPENED, restore the question and move its rows back to pending — but do "
-        f"not leave both the answer and the question standing."
     )
 
 

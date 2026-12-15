@@ -1,6 +1,6 @@
 # Test-suite audit (DSYNC-134, 2026-12-14)
 
-The owner asked for an overlap and bloat report before the repo goes private. This slice removes only **clear duplicates**: tests that assert the same behaviour on the same inputs as a test that stays. Everything else is a list for the owner. Anything the per-config golden snapshots will cover waits until they merge.
+The owner asked for an overlap and bloat report before the repo goes private. This slice removes only **clear duplicates**: tests that assert the same behaviour on the same inputs as a test that stays. Everything else was a list for the owner; the second slice (DSYNC-138, below) acted on it.
 
 ## Size and speed
 
@@ -28,42 +28,57 @@ The owner asked for an overlap and bloat report before the repo goes private. Th
 | `test_registry.py::TestGetTransformer::test_unknown_entity_does_not_raise` | `::test_unknown_entity_returns_default_transformer` (type check implies not None) |
 | `test_ui_flet_humanization_sweep.py::TestRunRowSweep::test_run_row_has_no_error_field` | `test_ui_flet_run_history.py::TestPrivacyNoLeak::test_runrow_has_no_error_attribute` (also checks `log_path`) |
 
-## For the owner: near-duplicates (merge, don't delete)
+## Second slice (DSYNC-138, 2026-12-15): the owner list, acted on
 
-Each has one small distinct assertion, so merging them needs a judgement call:
-- `test_transform_base.py::TestApplyRowFilters::test_an_observed_header_never_reaches_the_message_or_the_log` and the `row_filters` case in `test_etl_errors.py`.
-- `test_config_version_gate.py::TestSD83DeclaresTheClassRosteringMinor::test_sd83_opts_into_class_rostering_grades` and `test_config.py::TestClassRosteringGradesWiring::test_shipped_sd83_carries_the_key_through_to_raw_dict`.
-- `test_loader.py::TestDataLoader::test_utf8_bom_written` and `::test_studentattendance_written_without_bom`.
-- `test_ui_flet_run_history.py::TestBannerRowAgreement::test_latest_row_verdict_agrees_with_banner` and the parity file's `TestStrictAgreement` (one input differs).
-- `test_grade_mapping.py::TestGradeToCeds::test_case_insensitive` asserts only "not UG"; fold its "pre-k" case into `test_known_mappings`.
+The owner asked to proceed with the list below once the per-config golden snapshots (DSYNC-131, `tests/test_golden_snapshots.py`) had landed. The goldens run every bundled config against its `test_contract.py` fixture and compare every output CSV byte for byte, so a value check on that same pipeline is redundant. Net: collected cases **12,020 → 11,978 (−42)**, no assertion lost without a named cover.
 
-## For the owner: covered by the cross-district tests today
+### Removed: covered by the goldens or the contract sweep
 
-- `test_pipeline_e2e_districts.py::TestSD48Pipeline::test_sd48_full_pipeline_produces_all_outputs`, `::TestSD74Pipeline::test_sd74_full_pipeline_produces_all_outputs` and `test_pipeline_e2e.py::TestEndToEndPipeline::test_full_pipeline_produces_all_outputs`. All three are covered by `test_contract.py::TestOutputSchemaContract::test_exactly_the_expected_csvs_are_emitted[<sis>]`, which checks the exact file set in both directions.
-- `test_pipeline_e2e.py::…::test_output_field_order_matches_config` is weaker than `test_contract.py::test_column_order_matches_contract`.
-- The BOM checks in `test_pipeline_e2e.py` and `test_regression_sd74.py` are covered by `test_contract.py::TestOnDiskEncodingContract` and `test_loader.py`.
-- In `test_regression_sd74.py`, `test_all_five_output_files_exist`, `test_student_emails_use_sd74_domain` and `test_classes_have_fixed_dates` are covered by the whole-frame `*_matches_golden` tests. Row-count and column-name tests duplicate them too, but their failure messages are clearer.
-
-## Wait for the per-config goldens
-
-- All of `test_pipeline_e2e_districts.py` (7 tests).
-- The value checks in `test_pipeline_e2e.py`: active-only counts, grade "3" → "03", class ID "_2026", both enrollment roles.
-- `test_contract.py` (399 tests, 17 × 21 configs). It is cheap per case, and several of the 17 will be redundant once whole-frame goldens exist; revisit it then.
-- Keep `test_regression_sd74.py`. It pins the deliberately frozen SD74 config, which the new goldens do not.
-
-## For the owner: low-value doc-parity tests
-
-Most parity tests guard copy that users act on; keep those. These pin prose nothing depends on:
-
-| Test | Why low value |
+| Removed | Kept (covers it) |
 |---|---|
-| `test_output_contract_doc.py::test_the_open_owner_questions_are_stated_verbatim` | full text of open questions; any rewording is red |
-| `test_output_contract_doc.py::test_the_answered_question_is_no_longer_posed`, `::test_the_confirmed_stamp_appears_on_exactly_the_two_owner_confirmed_columns`, `::test_no_dated_confirmation_stamp_escapes_the_two_owner_rows` | writing-process rules for one doc |
-| `test_creator_doc_copy_parity.py::test_the_qa_checklist_prose_count_matches_its_table` | "thirty-four" equals the row count |
-| `test_partner_doc_schedule_copy_parity.py::test_the_unshareable_consequence_survives_in_both_docs` | phrase match, including CHANGELOG |
-| `test_partner_doc_schedule_copy_parity.py::test_the_retired_coaching_is_gone_from_the_partner_page` | guards wording already removed; keeps growing |
-| `test_ui_flet_band_copy_parity.py` (the `QUICK_*` rows, 13 cases) | its own docstring calls some rows near-trivially true |
-| `test_it_deployment_doc_parity.py::test_the_guide_states_what_is_not_live_yet` | pins a temporary disclaimer |
+| `test_pipeline_e2e_districts.py`, whole file (7): SD48 and SD74 file set, row counts, no `.tmp_*` left | `test_golden_snapshots.py::test_output_matches_golden[sd48myedbc]` and `[sd74myedbc]` (every row, under each district's own file names); `test_contract.py::test_exactly_the_expected_csvs_are_emitted`; `test_cli.py::test_no_tmp_dir_left_after_success` and `test_loader.py::TestAtomicWriteRollback` |
+| `test_pipeline_e2e.py`, whole file (11): file set, active-only count, grade `3` → `03`, class ID `_2026`, both enrollment roles, staff/family/classes/enrollments counts, field order, BOM | `test_output_matches_golden[myedbc]` (every value: the exact grades, class IDs and roles); `test_contract.py::test_exactly_the_expected_csvs_are_emitted`, `::test_column_order_matches_contract`, `::TestOnDiskEncodingContract`. Unit-level: `test_transform_students.py` (grade padding), `test_class_id_year.py` (the `_<end year>` suffix). The same synthetic input still runs end to end in `test_pipeline_parity.py`. |
+| `test_regression_sd74.py`: `test_all_five_output_files_exist`, `test_student_emails_use_sd74_domain`, `test_output_files_have_utf8_bom` | same file's whole-frame `*_matches_golden` tests (a missing file fails them; emails are values in the frame); BOM: `test_contract.py::TestOnDiskEncodingContract` and `test_loader.py` |
+
+Kept on purpose:
+- **`test_contract.py`, all of it.** Its checks state the published output contract and the product rules (staff roles, departed staff, guardians only, zero orphans, district quirks). A golden regen accepts whatever the run writes, so a contract break would pass review as a "snapshot update"; these checks are what turns it red.
+- **`test_regression_sd74.py`** keeps its row-count, column-name and whole-frame tests, and `test_classes_have_fixed_dates`: it is the only test of the frozen SD74 config, and its dates are pinned deliberately, so a regen of its golden output must not be able to absorb a "synced" config.
+
+### Merged near-duplicates
+
+| Removed | Merged into |
+|---|---|
+| `test_transform_base.py::TestApplyRowFilters::test_an_observed_header_never_reaches_the_message_or_the_log` | `test_etl_errors.py::TestNoObservedHeaderReachesAMessageOrALog` (the `row_filters` site, same call); its non-vacuity line (the sentinel is in the frame) moved into that class's twin |
+| `test_config_version_gate.py::TestSD83DeclaresTheClassRosteringMinor::test_sd83_opts_into_class_rostering_grades` | `test_config.py::TestClassRosteringGradesWiring::test_shipped_sd83_carries_the_key_through_to_raw_dict`, which now asserts the model attribute AND the raw dict |
+| `test_loader.py::TestDataLoader::test_utf8_bom_written` | `::test_studentattendance_written_without_bom`, which now also writes a non-rostering entity with a non-ASCII value and checks its BOM and round-trip |
+| `test_ui_flet_run_history.py::TestBannerRowAgreement` (5) | `test_ui_flet_home_history_parity.py::TestStrictAgreement` (every reason, equality); the one extra input, a stale clean record, is `::TestTheStalenessEscape::test_a_stale_clean_run_is_amber_on_BOTH_banners_and_healthy_on_the_row` (exact verdicts) |
+| `test_grade_mapping.py::TestGradeToCeds::test_case_insensitive` (asserted only "not UG") | `::test_known_mappings` gained `k` → `KG`, `kindergarten` → `KG`, `pre-k` → `PK` (exact values) |
+
+### Removed: low-value doc-parity tests
+
+| Removed | Note |
+|---|---|
+| `test_output_contract_doc.py::test_the_open_owner_questions_are_stated_verbatim` (10), `::test_the_answered_question_is_no_longer_posed`, `::test_no_dated_confirmation_stamp_escapes_the_two_owner_rows` | The question texts and the doc-wide stamp count go with them. The machine-readable `Q5-status:` line stays pinned (another test reads it). |
+| `test_creator_doc_copy_parity.py::test_the_qa_checklist_prose_count_matches_its_table` | |
+| `test_it_deployment_doc_parity.py::test_the_guide_states_what_is_not_live_yet` | Its one negative assertion stays as `::test_the_guide_never_says_updates_install_automatically_yet`: auto-update is still not live, and an admin reading the guide would act on that claim. |
+
+Kept after the review, although the DSYNC-134 list named them, because each guards something a reader acts on or a trust status, not prose:
+- `test_output_contract_doc.py::test_the_confirmed_stamp_appears_on_exactly_the_two_owner_confirmed_columns`. Only the owner may mark a contract column as confirmed against the live importer; nothing else reads the Status values.
+- `test_partner_doc_schedule_copy_parity.py::test_the_unshareable_consequence_survives_in_both_docs`. The owner's 2026-09-21 decision removed the gMSA "untested" hedge on condition that this one-way warning stays pinned (`machine-scope.md` says so).
+- `test_partner_doc_schedule_copy_parity.py::test_the_retired_coaching_is_gone_from_the_partner_page`. It keeps advice that is wrong for a service account ("Log on as a batch job" on the password path) off the troubleshooting page.
+
+**Not removed: `test_ui_flet_band_copy_parity.py`'s `QUICK_*` rows.** They are not separate test cases: the three labels are entries in the per-doc parametrized checks, so dropping them saves no case and no time. Dropping the family would also un-pin "Convert now", an authored button label four docs tell users to click, which is the kind of copy this audit keeps. Dropping only the two weak labels would need a hand-written exclusion list, which that file's docstring rules out.
+
+### Wall time
+
+`make check-full` / `python scripts/dev.py check-full` already runs pytest with `-n auto` when pytest-xdist is installed (DSYNC-133; `pytest-xdist` is in `requirements-dev.txt`). The suite passes under xdist with no order-dependent tests to fix: the module- and class-scoped fixtures build their own `tmp_path_factory` dirs and patch the profile path. Measured on the owner's Windows machine (22 logical CPUs), full pytest with coverage:
+
+| Run | Tests | Wall time |
+|---|---|---|
+| Serial, before (DSYNC-134) | 11,845 passed, 104 skipped | 24 min 36 s |
+| `-n auto`, after (DSYNC-138) | 11,872 passed, 106 skipped | 12 min 5 s (the whole `check-full`: 12 min 43 s) |
+
+Coverage is unchanged at 96.34%. Most of the time saved comes from xdist, not from the removals.
 
 ## Heaviest files (collected cases)
 

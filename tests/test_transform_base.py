@@ -20,7 +20,6 @@ from src.etl.errors import GuardKind, RunErrorCategory, SourceSchemaError
 from src.etl.outcomes import OutcomeNote
 from src.etl.transformers.base import BaseTransformer
 from src.etl.transformers.context import TransformContext
-from tests.test_etl_errors import SENTINEL_PII
 
 SD62_PATTERNS = [r"^.{5}-K", r"^.{5}0\d", r"^X", r"^ATT"]
 # Function-level fixture: arbitrary flavor substrings (incl. "---") to pin the
@@ -196,17 +195,6 @@ class TestApplyRowFilters:
         ]
         out = BaseTransformer.apply_row_filters(df, filters, "Family")
         assert list(out["first name"]) == ["A", "C"]
-
-    def test_an_observed_header_never_reaches_the_message_or_the_log(self, caplog):
-        """§8 sentinel: a headerless file read without its header makes row 1 a
-        pupil, so the first "header" here stands in for a pupil's name."""
-        df = pd.DataFrame({SENTINEL_PII.lower(): ["x"], "relationship": ["Parent"]})
-        with caplog.at_level(logging.DEBUG), pytest.raises(SourceSchemaError) as exc:
-            BaseTransformer.apply_row_filters(df, [{"column": "Parent Auth / Guardian", "include": ["Y"]}], "Family")
-        assert SENTINEL_PII.lower() not in str(exc.value).lower()
-        assert SENTINEL_PII.lower() not in caplog.text.lower()
-        # Non-vacuity: the sentinel IS in the frame the function was handed.
-        assert SENTINEL_PII.lower() in df.columns
 
     def test_returns_copy_not_view(self):
         df = self._df()
