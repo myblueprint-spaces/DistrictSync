@@ -9,11 +9,12 @@ LOCAL = (Path(__file__).resolve().parent.parent / "scripts" / "lab" / "local_lab
 
 
 def test_the_local_lab_is_three_small_vms_from_one_evaluation_iso():
-    """The sizes the owner was told (docs/developer/installer-lab.md): 2/4/2 GB, 32 GB thin each (the Server 2022
+    """The sizes the owner was told (docs/developer/installer-lab.md): 2/3/2 GB (owner 2026-12-15: keep the lab light, one VM at a time), 32 GB thin each (the Server 2022
     minimum, owner 2026-11-26: keep the disks small), 2 vCPU each."""
-    for name, memory in (("lab-dc", 2048), ("lab-desktop", 4096), ("lab-core", 2048)):
+    for name, memory in (("lab-dc", 2048), ("lab-desktop", 3072), ("lab-core", 2048)):
         assert re.search(
-            rf"'{name}'\s*=\s*@\{{ Image = \d; MemoryMB = {memory}; DiskGB = 32; Cpus = 2; UsedGB = \d+ \}}", LOCAL
+            rf"'{name}'\s*=\s*@\{{ Image = \d; MemoryMB = {memory}; DiskGB = 32; Cpus = 2; UsedGB = \d+; Vnc = 597\d \}}",
+            LOCAL,
         ), name
     assert "expected real use" in LOCAL  # the check never reads as "the disks get filled"
 
@@ -26,9 +27,40 @@ def test_the_local_lab_opens_no_remote_session_and_keeps_its_secret_owner_only()
 
 
 def test_the_local_lab_snapshots_clean_and_domain_states_and_can_destroy_itself():
-    assert "'snapshot', (Get-Vmx $name), 'clean'" in LOCAL
-    assert "'snapshot', (Get-Vmx $member), 'domain'" in LOCAL
+    assert "Save-LabSnapshot $name 'clean'" in LOCAL
+    assert "Save-LabSnapshot $member 'domain'" in LOCAL and "Save-LabSnapshot 'lab-dc' 'domain'" in LOCAL
     assert "'deleteVM'" in LOCAL
+
+
+def test_snapshots_are_taken_powered_off():
+    """DSYNC-139: a running VM's snapshot also saves its RAM (.vmem, 16 GB across the lab's six). Every snapshot goes
+    through Save-LabSnapshot, which stops the VM first."""
+    body = LOCAL[LOCAL.index("function Save-LabSnapshot") : LOCAL.index("function Get-LabVmUsage")]
+    assert body.index("Stop-LabVm $name") < body.index("@('snapshot',")
+    assert LOCAL.count("@('snapshot',") == 1  # positive twin: the one vmrun snapshot call is the helper's
+
+
+def test_vnc_is_scripted_per_vm_and_survives_a_revert():
+    """DSYNC-139: the console lines were added by hand and a revert (the snapshot's older vmx) dropped them."""
+    for name, port in (("lab-dc", 5971), ("lab-desktop", 5972), ("lab-core", 5973)):
+        assert re.search(rf"'{name}'\s*=\s*@\{{[^}}]*Vnc = {port} \}}", LOCAL), name
+    assert "'RemoteDisplay.vnc.ip' = '127.0.0.1'" in LOCAL
+    revert = LOCAL[LOCAL.index("'revert' {") : LOCAL.index("'run' {")]
+    assert revert.index("'revertToSnapshot'") < revert.index("Set-LabVnc $t")
+    start = LOCAL[LOCAL.index("function Start-LabVm") : LOCAL.index("$targets = ")]
+    assert start.index("Set-LabVnc $name") < start.index("'start'")
+    assert "running; stop it before its vmx is edited" in LOCAL
+
+
+def test_copy_in_creates_the_guest_folder_first():
+    body = LOCAL[LOCAL.index("'copy-in' {") : LOCAL.index("'domain' {")]
+    assert body.index("New-Item -ItemType Directory -Force") < body.index("'CopyFileFromHostToGuest'")
+
+
+def test_create_detaches_the_install_media_and_deletes_the_answer_iso():
+    body = LOCAL[LOCAL.index("function New-LabVm") : LOCAL.index("function Initialize-LabDomain")]
+    assert "'sata0:0.present' = 'FALSE'; 'sata0:1.present' = 'FALSE'" in body
+    assert body.index("Remove-Item -Force $answer") < body.index("Save-LabSnapshot $name 'clean'")
 
 
 def test_the_local_lab_check_is_read_only_and_names_what_is_missing():

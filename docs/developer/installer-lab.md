@@ -32,8 +32,8 @@ run number); from DSYNC-113 they are `0.0.(R-1)`/`0.0.R`, the version stamped in
 an old-scheme MSI must uninstall it (`msiexec /x`), or revert to the `clean` snapshot, before a new-scheme MSI is
 used: `0.0.R` is lower than `0.R.x`, so over an old install the new one looks like a downgrade.
 
-**Capacity.** RAM is the limit: a Server Core VM needs 2 GB, a Desktop Experience VM 4 GB. A domain pair (DC 2 GB + member
-4 GB) fits while other heavy apps are closed; a third VM (Server Core member) runs only with the Desktop member stopped.
+**Capacity.** RAM is the limit: a Server Core VM gets 2 GB, the Desktop Experience VM 3 GB. Run **one VM at a time** and
+stop it when the row is recorded (owner 2026-12-15); only the domain rows need two at once (the DC and one member).
 Disk: each VM has a 32 GB thin disk (the Server 2022 minimum; owner 2026-11-26), so the three can never pass 96 GB together.
 Expected real use is about 12 GB per Core VM and 22 GB for Desktop, about 46 GB for all three plus the ISO; `-Action check`
 prints both.
@@ -66,7 +66,9 @@ SpacesEDU host; (2) a local HTTPS server for a test update feed when U1/U2 are b
 .\scripts\lab\local_lab.ps1 -Action create -IsoPath C:\Lab\iso\<evaluation ISO>.iso   # all three VMs, unattended, snapshot "clean"
 .\scripts\lab\local_lab.ps1 -Action copy-in -Vm lab-desktop -HostPath .\msi-n.msi -GuestPath C:\lab\msi-n.msi
 .\scripts\lab\local_lab.ps1 -Action run -Vm lab-desktop -Command "msiexec /i C:\lab\msi-n.msi /qn /l*v C:\lab\install.log"
-.\scripts\lab\local_lab.ps1 -Action revert -Vm lab-desktop -Snapshot clean               # between rows
+.\scripts\lab\local_lab.ps1 -Action revert -Vm lab-desktop -Snapshot clean               # between rows (leaves it stopped)
+.\scripts\lab\local_lab.ps1 -Action start -Vm lab-desktop                                 # boots and waits for VMware Tools
+.\scripts\lab\local_lab.ps1 -Action status                                               # running VMs, disk per VM, snapshots
 .\scripts\lab\local_lab.ps1 -Action domain                                                # DC + members + gMSA, snapshot "domain"
 .\scripts\lab\local_lab.ps1 -Action destroy                                               # when the matrix is recorded
 ```
@@ -78,3 +80,9 @@ first-logon commands never run on Core, and an install during the specialize pas
 password is generated once into `C:\Lab\vms\lab-secret.txt` with an owner-only ACL and never printed.
 Each VM: install from the ISO, take a clean snapshot, copy the MSI in (`-Action copy-in`), run the row,
 record the result on its ticket, revert to the snapshot.
+
+Snapshots are taken **powered off** (DSYNC-139): a snapshot of a running VM also saves its RAM, 2-4 GB per snapshot,
+so a revert boots cold (a minute or two) instead of resuming. `copy-in` creates the guest folder first. Each VM's console
+is on `127.0.0.1` for `C:\Lab\tools\vnc.py` (lab-dc 5971, lab-desktop 5972, lab-core 5973); the script writes those
+vmx lines on create, start and revert, because a revert restores the vmx saved with the snapshot. Once a VM is installed,
+create detaches the Windows ISO (which can then be deleted) and deletes the answer ISO, which held the lab password.
