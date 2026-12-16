@@ -103,7 +103,7 @@ python scripts/check_no_emails.py      # no plaintext email in any tracked file 
 - One test file per concern; shared fixtures in `tests/conftest.py`; DataFrames directly, no file I/O in unit tests; patch `src.etl.transformers.base.datetime` for school-year tests; config tests use the real YAMLs.
 - Config count is **pinned at 21** — one spelling, `tests/_pins.py` `BUNDLED_CONFIG_COUNT`; ci.yml, the Makefile list and the count sentences here and in `configuration-reference.md` are pinned to it by `tests/test_config_count_pin.py`.
 - **Golden snapshots (DSYNC-131):** every bundled config's output VALUES are pinned in `tests/snapshots/golden/<config>/`; an intended change → `python scripts/regen_golden.py [--config X]` → review the snapshot diff in the PR (`docs/developer/testing.md`).
-- **No vacuous greens:** an "X was not created" assertion needs a positive twin; any literal copied out of `src/` into a script/CI/doc needs a parity test (`docs/CANDIDATES.md`). Doc-copy parity tests (`test_partner_doc_schedule_copy_parity.py`, `test_creator_doc_copy_parity.py`, `test_ui_flet_band_copy_parity.py`) declare which literals each doc may quote.
+- **No vacuous greens:** an "X was not created" assertion needs a positive twin; any literal copied out of `src/` into a script/CI/doc needs a parity test (`docs/developer/testing.md`). Doc-copy parity tests (`test_partner_doc_schedule_copy_parity.py`, `test_creator_doc_copy_parity.py`, `test_ui_flet_band_copy_parity.py`) declare which literals each doc may quote.
 
 ## Working notes
 

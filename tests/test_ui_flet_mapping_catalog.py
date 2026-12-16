@@ -870,7 +870,7 @@ class TestAConfigAddedOnThisComputerRidesEveryList:
     def test_it_survives_a_match_that_excludes_it(self, custom_overlay: str) -> None:
         """The rule, with its negative twin in the same assertion block: an unmatched SHIPPED
         row IS dropped, so the filter demonstrably fired and the kept row is not just a filter
-        that never ran (CANDIDATES: no vacuous greens)."""
+        that never ran (testing.md: no vacuous greens)."""
         visible = {s.sis_type for s in filtered_catalog("sd48.bc.ca", saved_sis="sd48myedbc").summaries}
 
         assert custom_overlay in visible, "the admin's own mapping was filtered out of their picker"

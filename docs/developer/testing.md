@@ -51,6 +51,19 @@ python -m pytest tests/ -k "test_active_only_filter" -v
 
 ## Conventions
 
+### A test must be able to fail for the reason it claims
+
+These rules are the lessons of earlier slices; each names a way a check went green while proving nothing.
+
+- **Pair every absence assertion.** "X was not created / changed / logged" also passes when the mechanism never runs. Put a positive twin in the same suite that proves the same mechanism does create X (the `--dry-run` ↔ `write-run` `history.db` pair in `scripts/ci_flet_pack_smoke.py`).
+- **Pin every copied literal.** A string copied out of `src/` into a script, CI file or doc rots into an assertion about text nothing produces. Tie it back with a parity test driven off one shared value, never a comment asking someone to keep two places in step.
+- **A skip proves nothing.** When a precondition is missing, refuse once, up front, instead of skipping each check.
+- **Prove a new assertion can fail.** Break what it guards, see it go red, restore. When an expected-values table must differ from the real values, list the gaps in a named constant checked both ways (`tests/contract_schema.py`'s `DELIBERATELY_UNCOVERED`). A test that collects constants by a filter (an `isinstance` sweep) states what its filter cannot see.
+- **A structural pin names what it guards.** A source or AST pin lists every module it inspects in a named constant and reports counts per module. Prove it with a change that fails the assertion, not one that fails on import.
+- **Pin a removed parameter structurally.** When a refactor's guarantee is that a parameter is gone, assert the function signature; behaviour tests stay green if it quietly comes back.
+- **An artifact criterion needs the artifact.** A check that names the built exe or installer is not met by running the source another way. If it cannot be built here, report it as pending and name the CI run that decides it.
+- **Isolate anything that edits source to test it.** An agent or script that mutates source to perturb a test works in its own worktree or copy, never a shared one.
+
 ### No file I/O in unit tests
 
 Unit tests create DataFrames directly. They do not write or read `.txt` / `.csv` files. Use `tmp_path` (pytest built-in) only in integration / E2E tests.

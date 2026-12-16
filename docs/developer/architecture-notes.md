@@ -109,6 +109,7 @@ Each guide below holds a narrative moved VERBATIM out of CLAUDE.md by plan 0053 
 - **Identity is advisory and fails OPEN** — the gate can only ask a question, never withhold anything or fail closed; domain matching is EXACT equality, never subdomain/suffix. `AppConfig.identity_save` is the ONE sanctioned identity write path; `identity_clear` is the ERASURE path, never used for a mistyped address or a dismissed card. Read `screens/identity.py`'s "deliberately absent" docstring before adding anything to the launch page.
 - **`AppConfig` field prefixes are naming contracts:** `identity_`/`window_`/`creator_` are ADVISORY (`_ADVISORY_FIELD_PREFIXES`), `schedule_` is counted by `_carries_chosen_settings`, and the seasonal window is `sync_window_*` because `window_*` is the geometry-exclusion prefix. `schedule_run_as_user` is a NAME, never a password.
 - **No silent district (D9)** — `AppConfig.sis_type` defaults to `""`; Convert runs an explicit district (never a `configs[0]` guess) into an explicit output folder (never an input-dir fallback — an unset output fails loud), because converting or delivering the wrong district's roster is a PII leak.
+- **Read a stored run record with its own metadata** — interpret a record using the district it was written for, not today's settings; when they differ, show nothing rather than a number (`size_clause(..., *, expected_sis_type)`).
 - **Picker scoping is visibility, never access** — `mapping_catalog.filtered_catalog` fails OPEN everywhere; do not re-add a widening control (owner decision 2026-08-04).
 
 ### Self-service mappings (plan 0044)
@@ -173,6 +174,9 @@ Docs live in `docs/` (Markdown) — partner + developer guides. The MkDocs/GitHu
 
 The developer guides are indexed under **Subsystem guides** above.
 
+- **Fix a false sentence where it stands.** Rewrite or delete it; never append a correction below it, which leaves the falsehood readable. Re-derive the new text from the code. A fix that moves a case onto an existing branch inherits that branch's wording, so check it too.
+- **Tense follows the code.** Describe behaviour with no caller yet in the future tense ("will do X once plan N lands"), never as if it runs today.
+
 ## Key Patterns
 
 - **Strategy Pattern** for transformers — each entity type has its own transformer class registered in `registry.py`
@@ -218,4 +222,4 @@ GDE/source column names MUST come from the district `field_map` — never hardco
 - Config tests validate against real YAML files and test Pydantic model behavior
 - Gates: ruff check + ruff format + mypy (non-UI) + bandit + pytest (80% coverage gate, run locally by `make check-full` and on CI for `main`/tags) + config validation (CI, every event) — every config `available_configs()` discovers, with the count pinned (see CLAUDE.md) so a deleted/unregistered config fails loudly (one spelling, `tests/_pins.py` `BUNDLED_CONFIG_COUNT`; ci.yml, the Makefile's `validate-config` list and the count sentences in this file and `docs/developer/configuration-reference.md` (each sentence in exactly one of them) are parity-pinned to it by `tests/test_config_count_pin.py`)
 - **Golden output snapshots** (DSYNC-131): `tests/test_golden_snapshots.py` runs every bundled config against its contract fixture under a frozen clock and compares every entity CSV byte-for-byte (CRLF→LF is the one normalization) with `tests/snapshots/golden/<config>/`; a parity test requires one golden dir per bundled config and no orphans. Intended change → `python scripts/regen_golden.py [--config X]` (or `make regen-golden`) → review the snapshot diff in the PR. Workflow: `docs/developer/testing.md`.
-- **No vacuous greens.** An "X was not created/changed" assertion needs a positive twin proving the mechanism works at all (the `--dry-run`↔`write-run` `history.db` pair in `scripts/ci_flet_pack_smoke.py`); any literal copied out of `src/` into a standalone script/CI/doc needs a parity test tying it back. Full rule + incidents: `docs/CANDIDATES.md`.
+- **No vacuous greens.** An "X was not created/changed" assertion needs a positive twin proving the mechanism works at all (the `--dry-run`↔`write-run` `history.db` pair in `scripts/ci_flet_pack_smoke.py`); any literal copied out of `src/` into a standalone script/CI/doc needs a parity test tying it back. Full rule set: `docs/developer/testing.md` → "A test must be able to fail for the reason it claims".

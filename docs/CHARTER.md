@@ -152,4 +152,4 @@ assertion by perturb-and-restore.**
 *Rationale:* red-first does not apply when the doc IS the artifact and the test is only its
 gate. What matters instead is that the gate has teeth — and that at least one perturbation
 is aimed at the space the gate does NOT cover, since perturbation evidence inherits the
-perturber's blind spots (see `docs/CANDIDATES.md`, 2026-07-29).
+perturber's blind spots.
